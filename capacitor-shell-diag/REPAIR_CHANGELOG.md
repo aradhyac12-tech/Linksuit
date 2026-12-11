@@ -135,8 +135,52 @@ status panels, clipboard push button and last-received display, a
 "Send file to PC" button with a received-files list, and a "Take PC
 screenshot" button that displays the result and can save it to Downloads.
 
+## Round 5 — webcam, mic, and call-aware auto-mute
+
+### `android/app/.../transport/StreamClient.kt` (new)
+Copied verbatim from the native app: the dedicated binary stream-channel
+client used by both webcam and mic (presents a one-time token over a
+pinned-TLS socket, then reads length-prefixed `[len:4][type:1][payload]`
+frames) — kept off the JSON control connection deliberately, same reason
+as the native app and the Windows service's `WebcamPlugin.cs`: JPEG
+frames at 15fps would otherwise bloat ~33% from base64-in-JSON and stall
+clipboard/file messages queued behind them.
+
+### `android/app/.../plugin/PcmAudioPlayer.kt`, `OpusAudioPlayer.kt`, `CallStateReporter.kt` (new)
+Copied verbatim from the native app (package adjusted to this project's
+`plugin` package). `PcmAudioPlayer` is the default, guaranteed-correct
+mic-playback path; `OpusAudioPlayer` stays opt-in/unverified exactly as
+documented in its own header (only used if the PC explicitly reports
+`codec:"opus"`), carried over unchanged rather than "fixed" — its header
+already explains why it shouldn't be trusted blind. `CallStateReporter`
+reports phone call state to the PC and already degrades silently if
+`READ_PHONE_STATE` isn't granted.
+
+### `LinkSuitePlugin.kt`
+Adds `requestWebcamStream`/`stopWebcamStream` (opens a `StreamClient` on
+`webcam.stream.info`, emits base64 JPEG frames as a `webcamFrame` Capacitor
+event — the same thing `WebcamActivity.kt` does with Compose state,
+translated to a plugin event), `requestMicStream`/`stopMicStream` (same
+PCM-default/Opus-opt-in pattern as `MicActivity.kt`), and
+`startCallStateReporting`/`stopCallStateReporting` (wires
+`CallStateReporter` to the real peer connection, with a proper Capacitor
+runtime-permission request/callback for `READ_PHONE_STATE`, which was
+already declared in the manifest from earlier work).
+
+### `www/index.html`, `www/app.js`
+Adds UI for all three: a webcam `<img>` fed by the `webcamFrame` event, a
+mic listen/stop toggle with status text, and a call-state-reporting
+toggle.
+
+### What this round does NOT establish
+The build compiles and the full pairing/clipboard/screenshot/file-sharing
+E2E test still passes unchanged with this code present (run
+`48884559354`) — but webcam, mic, and call-state reporting themselves
+have not been exercised end-to-end: the CI emulator has no real camera or
+microphone hardware, and the mock PC service doesn't yet speak
+`webcam.start`/`audio.mic.start`/`call.state`. See `TEST_REPORT.md`.
+
 ### Not yet started
-Webcam/mic streaming and call-aware audio muting, meeting-link opening,
-and connection stats were part of the native app's original feature set
-but have not been ported into this Capacitor shell yet — see
-`TEST_REPORT.md` for current scope and what's still open.
+Meeting-link opening and connection stats were part of the native app's
+original feature set but have not been ported into this Capacitor shell
+yet.

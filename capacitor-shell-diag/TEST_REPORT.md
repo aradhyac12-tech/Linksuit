@@ -168,7 +168,39 @@ All steps green, including:
 | File sharing via the real file-picker UI (`pickAndSendFile`/`ACTION_GET_CONTENT`), and multi-chunk (>64KB) transfers | ❌ Not executed — `debugSendTestFile` shares all of `pickAndSendFile`'s code past the point a URI/bytes are in hand (see Round 4), but the picker Activity itself and chunking across multiple `file.chunk` messages (the test file was under 64KB) remain unexercised |
 | Pairing/clipboard/screenshot against the user's own real Windows service (not the mock) | ❌ Not executed — no access to the user's PC from this environment; the mock speaks the identical protocol the real service implements (`Core/Envelope.cs`, `Plugins/ClipboardPlugin.cs`), but this is not a substitute for testing against the real service |
 | Physical Android device | ❌ Not executed — emulator only, as with all prior rounds |
-| Webcam/mic streaming, call-aware muting, meeting link, connection stats | ❌ Not started — not yet ported into this Capacitor shell |
+| Webcam/mic streaming, call-aware muting code compiles and doesn't regress anything | ✅ Executed — passed (run `48884559354`: debug APK built successfully with this code present, and the full pairing/clipboard/screenshot/file-sharing E2E test still passed unchanged) |
+| Webcam/mic streaming, call-aware muting actually working end-to-end | ❌ Not executed — the CI emulator has no camera or microphone hardware, and `mock_pc_service.py` does not yet speak `webcam.start`/`audio.mic.start`/`call.state`; this is ported, compiling, untested code, not verified-working code |
+| Meeting link, connection stats | ❌ Not started — not yet ported into this Capacitor shell |
+
+## Round 5 — webcam/mic/call-state: compiles, doesn't regress, not yet functionally verified
+
+Unlike every prior round, this one's native hardware dependency (a real
+camera and microphone) cannot be satisfied by a GitHub Actions emulator,
+so the honest status is narrower: the code was written, it compiles, and
+it does not break anything that was previously verified -- that's as far
+as "no fabrication" lets this go without either a physical device or a
+much larger investment in CI-side fakery (a virtual camera/mic feed plus
+teaching the mock PC service the webcam/mic/call-state sub-protocols).
+
+What *was* checked, concretely, in run `48884559354`:
+- `./gradlew assembleDebug` succeeded with the new Kotlin files
+  (`StreamClient.kt`, `PcmAudioPlayer.kt`, `OpusAudioPlayer.kt`,
+  `CallStateReporter.kt`) and the expanded `LinkSuitePlugin.kt` all
+  compiling cleanly.
+- The full existing E2E suite (pairing, clipboard both directions,
+  screenshot, file sharing both directions) was re-run against the same
+  build and every assertion still passed -- nothing in this round
+  regressed the previously-verified functionality.
+
+What was *not* checked: that `requestWebcamStream`/`requestMicStream`
+actually render a frame or play audio, that `OpusAudioPlayer`'s
+MediaCodec configuration works on a real device's Opus decoder (its own
+header already flags this as unverified even in the native app this was
+ported from), or that `CallStateReporter` correctly reports call state
+when a real call happens. These would need either a physical device or
+meaningful additions to the CI harness (a fake video/audio source for the
+emulator, and webcam/mic/call-state support in `mock_pc_service.py`) to
+verify the way the other four features were verified above.
 
 ## Round 4 — file sharing verified end to end, both directions (run `48883557952`)
 
