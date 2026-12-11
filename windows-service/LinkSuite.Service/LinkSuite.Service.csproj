@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
     <RootNamespace>LinkSuite.Service</RootNamespace>
     <UserSecretsId>dotnet-LinkSuite.Service</UserSecretsId>
     <OutputType>WinExe</OutputType>
