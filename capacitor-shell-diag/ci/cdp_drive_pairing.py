@@ -328,6 +328,20 @@ def main():
         sys.exit(1)
     print("SCAN-TO-PAIR-AND-CONNECT (no manual IP entry, no separate Connect step) CONFIRMED", flush=True)
 
+    # 15. Remote terminal: send a command, confirm the mock PC's echoed
+    # reply comes back through the real plugin round trip.
+    term_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.runTerminalCommand({command:'whoami'})"
+        ".then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    print("TERMINAL RESULT:", json.dumps(term_resp), flush=True)
+    term_value = term_resp.get("result", {}).get("result", {}).get("value", "")
+    if '"output":"mock-ran: whoami"' not in term_value.replace("  ", " ") or '"exitCode":0' not in term_value:
+        print(f"FAILED: terminal command round trip did not match: {term_value!r}", flush=True)
+        sys.exit(1)
+    print("REMOTE TERMINAL (command sent, PC's output returned) CONFIRMED", flush=True)
+
 
 if __name__ == "__main__":
     main()

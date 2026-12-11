@@ -303,5 +303,24 @@ document.addEventListener("DOMContentLoaded", function () {
     logLine("Stopped watching PC stats.");
   });
 
+  var terminalCommand = document.getElementById("terminalCommand");
+  var terminalOutput = document.getElementById("terminalOutput");
+  var terminalRunBtn = document.getElementById("terminalRunBtn");
+  terminalRunBtn.addEventListener("click", function () {
+    var command = terminalCommand.value.trim();
+    if (!command) return;
+    terminalRunBtn.disabled = true;
+    logLine("Running on PC: " + command);
+    LinkSuite.runTerminalCommand({ command: command }).then(function (res) {
+      terminalRunBtn.disabled = false;
+      terminalOutput.textContent = res.output || "(no output)";
+      terminalOutput.classList.remove("hidden");
+      logLine("Command finished (exit code " + res.exitCode + ").");
+    }).catch(function (err) {
+      terminalRunBtn.disabled = false;
+      logLine("Command failed: " + (err.message || err));
+    });
+  });
+
   refreshPairedState();
 });

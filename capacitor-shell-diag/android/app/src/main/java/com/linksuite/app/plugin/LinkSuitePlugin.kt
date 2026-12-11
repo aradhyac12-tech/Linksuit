@@ -74,6 +74,7 @@ class LinkSuitePlugin : Plugin() {
     // One meeting-open request, and one stats request, in flight at a time.
     private var pendingMeetingCall: PluginCall? = null
     private var pendingStatsCall: PluginCall? = null
+    private var pendingTerminalCall: PluginCall? = null
 
     // Webcam viewer and mic playback: ported from the native app's
     // WebcamActivity/MicActivity, which each open their own StreamClient on
@@ -266,6 +267,7 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("audio") { envelope -> handleAudioEnvelope(peer, envelope) }
         client.onMessage("meeting") { envelope -> handleMeetingEnvelope(envelope) }
         client.onMessage("stats") { envelope -> handleStatsEnvelope(envelope) }
+        client.onMessage("terminal") { envelope -> handleTerminalEnvelope(envelope) }
         client.connect()
         peerClient = client
         return true
@@ -279,6 +281,7 @@ class LinkSuitePlugin : Plugin() {
         callStateReporter = null
         pendingMeetingCall = null
         pendingStatsCall = null
+        pendingTerminalCall = null
         peerClient?.disconnect()
         peerClient = null
         call.resolve()
@@ -788,6 +791,40 @@ class LinkSuitePlugin : Plugin() {
             }
         }
         ret.put("topProcesses", processes)
+        call.resolve(ret)
+    }
+
+    // ---- Remote terminal (ports TerminalPlugin.cs on the PC side) ----
+    // One command in flight at a time, same pattern as screenshot/meeting/
+    // stats above. The PC runs the command via cmd.exe and streams back its
+    // combined stdout/stderr and exit code -- see TerminalPlugin.cs for why
+    // this intentionally runs an arbitrary command rather than going
+    // through an allow-list like app.launch does.
+
+    @PluginMethod
+    fun runTerminalCommand(call: PluginCall) {
+        val client = peerClient
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        val command = call.getString("command")
+        if (command.isNullOrBlank()) {
+            call.reject("command is required")
+            return
+        }
+        pendingTerminalCall = call
+        client.send("terminal.exec", JSONObject().put("command", command))
+    }
+
+    private fun handleTerminalEnvelope(envelope: JSONObject) {
+        if (envelope.getString("type") != "terminal.result") return
+        val call = pendingTerminalCall ?: return
+        pendingTerminalCall = null
+        val payload = envelope.getJSONObject("payload")
+        val ret = JSObject()
+        ret.put("output", payload.optString("output", ""))
+        ret.put("exitCode", payload.optInt("exitCode", -1))
         call.resolve(ret)
     }
 }

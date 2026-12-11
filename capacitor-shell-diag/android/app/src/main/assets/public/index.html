@@ -10,10 +10,11 @@
   <div id="statusBadge" class="badge badge-unpaired">Not paired</div>
   <h1>LinkSuite Companion</h1>
 
-  <section id="pairForm">
+  <section id="pairForm" class="card">
+    <h2>Pair with your PC</h2>
     <p class="hint">On the PC, open the LinkSuite tray icon and choose "Pair new device" to show its QR code.</p>
     <button id="scanQrBtn">Scan PC's QR code</button>
-    <p class="hint scan-note">Scanning reads the PC's address and pairing code automatically, then connects right away - no typing or extra buttons.</p>
+    <p class="hint">Scanning reads the PC's address and pairing code automatically, then connects right away - no typing or extra buttons.</p>
 
     <details id="manualPairDetails">
       <summary>Enter the code manually instead</summary>
@@ -24,12 +25,18 @@
     </details>
   </section>
 
-  <section id="pairedPanel" class="hidden">
-    <p>Paired with <strong id="pairedDeviceId"></strong> at <span id="pairedHost"></span></p>
-    <button id="connectBtn">Connect</button>
-    <button id="forgetBtn" class="secondary">Forget pairing</button>
+  <section id="pairedPanel" class="card hidden">
+    <h2>Connection</h2>
+    <p class="hint">Paired with <strong id="pairedDeviceId"></strong> at <span id="pairedHost"></span></p>
+    <div class="row">
+      <button id="connectBtn">Connect</button>
+      <button id="forgetBtn" class="danger">Forget pairing</button>
+    </div>
+  </section>
 
-    <div id="connectedPanel" class="hidden">
+  <div id="connectedPanel" class="hidden card-group">
+
+    <section class="card">
       <h2>Clipboard sync</h2>
       <p class="hint">Push your phone's clipboard to the PC, or read what the PC last sent.</p>
       <button id="pushClipboardBtn">Push clipboard to PC</button>
@@ -37,51 +44,82 @@
         <p class="hint">Last received from PC:</p>
         <pre id="lastReceivedText"></pre>
       </div>
+    </section>
 
+    <section class="card">
       <h2>Files</h2>
       <p class="hint">Send a file to the PC. Files the PC sends are saved to Download/LinkSuite on this phone.</p>
       <button id="sendFileBtn">Send file to PC</button>
       <div id="filesReceived"></div>
+    </section>
 
+    <section class="card">
+      <h2>Terminal</h2>
+      <p class="hint">Run a command on the PC and see its output here.</p>
+      <label>Command<input id="terminalCommand" type="text" placeholder="dir" autocapitalize="off" autocorrect="off" /></label>
+      <button id="terminalRunBtn">Run on PC</button>
+      <pre id="terminalOutput" class="hidden"></pre>
+    </section>
+
+    <section class="card">
       <h2>PC screenshot</h2>
       <button id="screenshotBtn">Take PC screenshot</button>
       <div id="screenshotResult" class="hidden">
         <img id="screenshotImage" alt="PC screenshot" />
         <button id="saveScreenshotBtn" class="secondary">Save to Downloads</button>
       </div>
+    </section>
 
+    <section class="card">
       <h2>PC webcam</h2>
-      <button id="webcamBtn">Watch PC webcam</button>
-      <button id="webcamStopBtn" class="secondary hidden">Stop</button>
+      <div class="row">
+        <button id="webcamBtn">Watch</button>
+        <button id="webcamStopBtn" class="secondary hidden">Stop</button>
+      </div>
       <div id="webcamResult" class="hidden">
         <img id="webcamImage" alt="PC webcam feed" />
       </div>
+    </section>
 
+    <section class="card">
       <h2>PC microphone</h2>
-      <button id="micBtn">Listen to PC microphone</button>
-      <button id="micStopBtn" class="secondary hidden">Stop</button>
+      <div class="row">
+        <button id="micBtn">Listen</button>
+        <button id="micStopBtn" class="secondary hidden">Stop</button>
+      </div>
       <p class="hint" id="micStatus"></p>
+    </section>
 
+    <section class="card">
       <h2>Call-aware auto-mute</h2>
       <p class="hint">Reports this phone's call state (ringing/active/idle) to the PC so it can duck or mute its own audio automatically.</p>
-      <button id="callStateBtn">Start reporting call state</button>
-      <button id="callStateStopBtn" class="secondary hidden">Stop</button>
+      <div class="row">
+        <button id="callStateBtn">Start reporting</button>
+        <button id="callStateStopBtn" class="secondary hidden">Stop</button>
+      </div>
+    </section>
 
+    <section class="card">
       <h2>Open meeting on PC</h2>
       <p class="hint">Paste a Zoom/Teams/Meet link and open it on the PC, same as clicking it there yourself.</p>
       <label>Meeting link<input id="meetingUrl" type="text" placeholder="https://zoom.us/j/..." autocapitalize="off" autocorrect="off" /></label>
       <button id="meetingOpenBtn">Open on PC</button>
       <p class="hint" id="meetingStatus"></p>
+    </section>
 
+    <section class="card">
       <h2>PC system stats</h2>
-      <button id="statsBtn">Start watching stats</button>
-      <button id="statsStopBtn" class="secondary hidden">Stop</button>
+      <div class="row">
+        <button id="statsBtn">Start watching</button>
+        <button id="statsStopBtn" class="secondary hidden">Stop</button>
+      </div>
       <div id="statsResult" class="hidden">
         <p id="statsSummary"></p>
         <ul id="statsProcesses"></ul>
       </div>
-    </div>
-  </section>
+    </section>
+
+  </div>
 
   <div id="log"></div>
 

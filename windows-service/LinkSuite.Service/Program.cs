@@ -26,6 +26,7 @@ builder.Services.AddSingleton<MicPlugin>();
 builder.Services.AddSingleton<RdpLaunchPlugin>();
 builder.Services.AddSingleton<ScreenshotPlugin>();
 builder.Services.AddSingleton<MeetingLinkPlugin>();
+builder.Services.AddSingleton<TerminalPlugin>();
 builder.Services.AddHostedService<TrayIconHost>();      // visible tray icon + "Approve device" UI
 builder.Services.AddHostedService<DiscoveryBroadcaster>(); // LAN UDP advertise
 builder.Services.AddHostedService<LinkServerHost>();     // TLS TCP server + plugin dispatch
@@ -44,5 +45,6 @@ registry.Register(host.Services.GetRequiredService<MicPlugin>());
 registry.Register(host.Services.GetRequiredService<RdpLaunchPlugin>());
 registry.Register(host.Services.GetRequiredService<ScreenshotPlugin>());
 registry.Register(host.Services.GetRequiredService<MeetingLinkPlugin>());
+registry.Register(host.Services.GetRequiredService<TerminalPlugin>());
 
 host.Run();

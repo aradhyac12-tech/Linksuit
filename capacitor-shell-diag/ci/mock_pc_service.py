@@ -236,6 +236,24 @@ def handle(conn):
                 f.flush()
                 print("MOCKPC SENT stats.snapshot", flush=True)
 
+            elif msg["type"] == "terminal.exec":
+                command = msg.get("payload", {}).get("command", "")
+                resp = {
+                    "type": "terminal.result",
+                    "id": str(uuid.uuid4()),
+                    "ts": int(time.time() * 1000),
+                    # Echo the command back rather than actually running anything --
+                    # this is a protocol-compatible mock, not a real shell. What's
+                    # being verified is that the phone's command reaches the PC
+                    # side and the PC's reply reaches back to the right pending
+                    # call, not that cmd.exe itself works (that's TerminalPlugin.cs,
+                    # real Windows code, untestable here).
+                    "payload": {"output": f"mock-ran: {command}", "exitCode": 0},
+                }
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT terminal.result for command={command!r}", flush=True)
+
             elif msg["type"] == "screenshot.request":
                 resp = {
                     "type": "screenshot.result",
