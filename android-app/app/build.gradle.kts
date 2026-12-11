@@ -15,6 +15,27 @@ android {
         versionName = "0.1.0"
     }
 
+    // Without this, Gradle auto-generates a fresh debug.keystore per machine
+    // (or per CI runner, since GitHub Actions runners are stateless VMs).
+    // Every build then has a different signing key, and Android refuses to
+    // install an APK over an existing install signed with a different key
+    // ("App not installed"). Committing a fixed debug keystore makes every
+    // build — local or CI — sign identically, so updates install cleanly.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("../keystore/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.8" }
 
