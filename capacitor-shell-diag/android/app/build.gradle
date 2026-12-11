@@ -35,6 +35,17 @@ android {
             signingConfig signingConfigs.ciRelease
         }
     }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        // Must match compileOptions above. Left unset, javac and kotlinc each infer a
+        // target from whatever JDK is running the build, and on build hosts where that
+        // differs (Java 17 vs Kotlin 21, seen on the apkforge pipeline) Gradle fails
+        // compileReleaseKotlin with an "Inconsistent JVM-target compatibility" error.
+        jvmTarget = "17"
+    }
 }
 
 repositories {

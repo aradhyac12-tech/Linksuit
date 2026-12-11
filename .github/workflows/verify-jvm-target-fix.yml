@@ -1,0 +1,25 @@
+name: Verify JVM target fix (temporary)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: capacitor-shell-diag
+    steps:
+      - uses: actions/checkout@v4
+      # Deliberately JDK 21, to reproduce the apkforge pipeline's environment
+      # (Java 17 toolchain elsewhere, JDK 21 running Gradle/Kotlin) and confirm
+      # the explicit sourceCompatibility/jvmTarget=17 pin in app/build.gradle
+      # actually resolves the "Inconsistent JVM-target compatibility" failure,
+      # rather than assuming the standard fix applies here untested.
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - run: npm install
+      - uses: gradle/actions/setup-gradle@v4
+      - name: assembleRelease with JDK 21 running the build
+        run: cd android && ./gradlew assembleRelease --stacktrace
+      - run: java -version
