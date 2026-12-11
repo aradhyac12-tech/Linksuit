@@ -89,12 +89,18 @@ lint/tmp/
 # Android Profiling
 *.hprof
 
-# Cordova plugins for Capacitor
-
-# Copied web assets
-app/src/main/assets/public
-
-# Generated Config files
-app/src/main/assets/capacitor.config.json
-app/src/main/assets/capacitor.plugins.json
-app/src/main/res/xml/config.xml
+# NOTE: Capacitor's default template normally gitignores the lines below,
+# because `npx cap sync` is expected to regenerate them before every build.
+# That assumption is exactly what caused this app's crash: a build pipeline
+# that packages this project (zip upload, CI checkout, etc.) without first
+# running `npx cap sync android` ends up with an APK that has NO web assets
+# in it at all -- BridgeActivity.onCreate() then fails to read
+# capacitor.config.json / index.html from assets and the app dies instantly,
+# before any UI ever shows, exactly matching the reported symptom. These
+# files are intentionally tracked so the build is correct even if sync never
+# runs.
+# capacitor-cordova-android-plugins
+# app/src/main/assets/public
+# app/src/main/assets/capacitor.config.json
+# app/src/main/assets/capacitor.plugins.json
+# app/src/main/res/xml/config.xml

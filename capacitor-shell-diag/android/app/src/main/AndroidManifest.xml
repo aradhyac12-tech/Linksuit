@@ -10,25 +10,33 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
-        <!-- Keep diagnostics in a separate process so they remain available if the WebView app crashes. -->
+        <!-- MainActivity is the app's real, single launcher. -->
         <activity
             android:name=".MainActivity"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
-            android:exported="false" />
-
-        <activity
-            android:name=".LaunchActivity"
-            android:process=":diag"
-            android:exported="true"
-            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Diagnostics screen: kept in a separate process so it stays available if the
+             main WebView process crashes, and reachable without a computer via a
+             long-press "Diagnostics" shortcut on the app icon (res/xml/shortcuts.xml).
+             It is not a launcher, so there is only ever one app icon. -->
+        <activity
+            android:name=".LaunchActivity"
+            android:label="LinkSuite Diagnostics"
+            android:process=":diag"
+            android:exported="true"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

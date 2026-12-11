@@ -1,0 +1,7 @@
+body { font-family: sans-serif; margin: 0; padding: 24px; background: #111; color: #eee; }
+h1 { font-size: 1.4rem; }
+p { line-height: 1.5; color: #bbb; }
+.badge {
+  display: inline-block; background: #c0392b; color: #fff; padding: 4px 10px;
+  border-radius: 6px; font-size: 0.8rem; margin-bottom: 16px;
+}
