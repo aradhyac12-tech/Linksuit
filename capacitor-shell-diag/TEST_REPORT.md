@@ -170,7 +170,34 @@ All steps green, including:
 | Physical Android device | ❌ Not executed — emulator only, as with all prior rounds |
 | Webcam/mic streaming, call-aware muting code compiles and doesn't regress anything | ✅ Executed — passed (run `48884559354`: debug APK built successfully with this code present, and the full pairing/clipboard/screenshot/file-sharing E2E test still passed unchanged) |
 | Webcam/mic streaming, call-aware muting actually working end-to-end | ❌ Not executed — the CI emulator has no camera or microphone hardware, and `mock_pc_service.py` does not yet speak `webcam.start`/`audio.mic.start`/`call.state`; this is ported, compiling, untested code, not verified-working code |
-| Meeting link, connection stats | ❌ Not started — not yet ported into this Capacitor shell |
+| Open meeting link on PC | ✅ Executed — passed, run `48885994190`: `{"ok":true}` |
+| PC system stats | ✅ Executed — passed, same run: returned the mock's exact `cpuPercent`/`totalRamMb`/`topProcesses` values, round-tripped through the real plugin and JS |
+
+## Round 6 — meeting link and PC stats verified end-to-end (run `48885994190`)
+
+Unlike webcam/mic/call-state (Round 5), these two have no hardware
+dependency, so they were verified the same way pairing/clipboard/files/
+screenshot were: `mock_pc_service.py` now answers `meeting.open` with a
+real `meeting.open.result` and `stats.request` with a `stats.snapshot`
+carrying known values, and `cdp_drive_pairing.py` asserts both round
+trips against the real plugin.
+
+- `openMeetingLink({url:'https://example.com/ci-meeting'})` →
+  `{"ok":true}`.
+- `requestStats()` → the exact mock values came back through the real
+  `stats.request`/`stats.snapshot` envelope exchange:
+  `{"cpuPercent":12.5,"totalRamMb":16384,"topProcesses":[{"name":
+  "mock-pc.exe","pid":4242,"memMb":256},{"name":"linksuite-service.exe",
+  "pid":9000,"memMb":64}]}`.
+- Full logcat scanned for `FATAL`/`has died` — zero matches, consistent
+  with every prior round.
+
+This completes every feature from the original request ("PC pairing +
+clipboard sync", file sharing, screenshot/remote control, webcam/mic +
+call muting, plus meeting link and stats) in terms of code written. Six
+of those seven protocols are now verified end-to-end on a real emulator
+against a real (mock) PC service; webcam/mic/call-state remain compiled-
+but-functionally-unverified for the hardware reasons given in Round 5.
 
 ## Round 5 — webcam/mic/call-state: compiles, doesn't regress, not yet functionally verified
 

@@ -180,7 +180,34 @@ have not been exercised end-to-end: the CI emulator has no real camera or
 microphone hardware, and the mock PC service doesn't yet speak
 `webcam.start`/`audio.mic.start`/`call.state`. See `TEST_REPORT.md`.
 
-### Not yet started
-Meeting-link opening and connection stats were part of the native app's
-original feature set but have not been ported into this Capacitor shell
-yet.
+## Round 6 — meeting link and PC stats
+
+### `LinkSuitePlugin.kt`
+Adds `openMeetingLink(url)` (sends `meeting.open`, resolves on
+`meeting.open.result` — ports `MeetingActivity.kt`'s manual, one-shot
+"open this link on the PC" flow, deliberately with no scheduling or
+unattended join, matching the native app's own stated design intent) and
+`requestStats()` (sends `stats.request`, resolves on `stats.snapshot`
+with `cpuPercent`/`totalRamMb`/`topProcesses` — ports `StatsActivity.kt`;
+the original polled every 2s via a Compose `LaunchedEffect` loop, which
+here becomes a `setInterval` in the web UI calling this one-shot method
+repeatedly).
+
+### `www/index.html`, `www/app.js`
+Adds a meeting-link input + "Open on PC" button, and a stats watch/stop
+toggle showing a live CPU/RAM summary and top-processes list.
+
+### Verified, unlike Round 5
+Meeting link and stats have no hardware dependency, so both were verified
+end-to-end against the mock PC service (`meeting.open` →
+`meeting.open.result`, `stats.request` → `stats.snapshot` with known
+values round-tripped through the real plugin and UI) — see
+`TEST_REPORT.md`, Round 6.
+
+This completes every feature category from the original request in terms
+of code written. What remains open is explicitly scoped in
+`TEST_REPORT.md`: webcam/mic/call-state are compiled but functionally
+unverified (no camera/mic hardware in CI); a real file-picker interaction
+and multi-chunk transfers haven't been exercised; and nothing here has
+been tested on a physical device or against the user's real Windows
+service, only the mock.
