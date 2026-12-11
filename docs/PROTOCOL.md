@@ -1,0 +1,80 @@
+# LinkSuite Protocol
+
+## Transport
+- **LAN discovery**: UDP broadcast on port `52121`, payload `{"id":"linksuite","deviceId":...,"name":...}` every 3s while unpaired-but-advertising.
+- **Connection**: TLS 1.3 over TCP port `52122`. Self-signed cert per device,
+  pinned after pairing (TOFU — trust on first pairing, not first connect).
+- **Off-LAN**: same TLS/TCP protocol, just dialed through a Tailscale IP (recommended)
+  or a relay server you run (`relay/` — a thin WebSocket forwarder, optional).
+- **Framing**: newline-delimited JSON. Each line is one `Envelope`:
+  ```json
+  { "type": "clipboard.push", "id": "uuid", "ts": 1234567890, "payload": { } }
+  ```
+
+## Pairing
+1. PC service generates a pairing code (6 digits) + QR containing
+   `{host, port, certFingerprint, code}`.
+2. Phone scans QR (or types code manually if on same LAN and host is known via discovery).
+3. Phone connects, sends `pair.request { code }`.
+4. PC verifies code (single-use, 2-minute expiry), responds `pair.accept { deviceId, certFingerprint }`.
+5. Both sides store the peer's cert fingerprint (`%APPDATA%/LinkSuite/peers.json`
+   and app-private storage on Android) and pin it for all future connections.
+6. Re-pairing requires physically approving on the PC tray menu ("Approve new device").
+
+No long-lived shared secret beyond the pinned certificate is stored. Nothing
+resembling a Windows account password/PIN is ever transmitted or stored by
+this protocol.
+
+## Message types (plugin envelopes)
+| type | direction | payload |
+|---|---|---|
+| `clipboard.push` | both | `{ "text": "..." }` |
+| `file.offer` / `file.chunk` / `file.ack` | both | file metadata + base64/binary chunks over a dedicated stream port |
+| `media.volume.set` | phone→PC | `{ "level": 0-100 }` |
+| `media.device.list` / `media.device.select` | phone→PC | output device enumeration/selection |
+| `media.duck` | PC→phone (status) / phone→PC (trigger) | auto-sent when phone reports `call.state = ringing/active` |
+| `call.state` | phone→PC | `{ "state": "idle"|"ringing"|"active" }` — triggers PC audio duck/mute |
+| `audio.mic.stream` | PC→phone | Opus-encoded audio frames over a dedicated UDP/TLS stream |
+| `webcam.frame` | PC→phone | JPEG/H.264 frames over a dedicated stream port |
+| `app.launch` | phone→PC | `{ "path": "..." }` (allow-listed executables only, configured on PC side) |
+| `stats.snapshot` | PC→phone | CPU/RAM/disk/process list, polled every 2s while app is foregrounded |
+| `rdp.launch` | phone→PC-adjacent | phone generates/opens an `.rdp` shortcut pointed at the PC's RDP port; **no credential is embedded** — Windows' own login prompt appears in the RDP session |
+| `screenshot.request` / `screenshot.result` | phone→PC / PC→phone | one-shot PNG of the PC's full virtual screen, base64 on the control channel (single image, not a stream) |
+| `meeting.open` / `meeting.open.result` | phone→PC | opens a meeting link (Zoom/Teams/web) on the PC **right now**, manually — no scheduling, no unattended join, no simulated mute. Scheme-restricted on the PC side (http/https/zoommtg/msteams only) |
+
+## Binary stream channel (webcam / mic)
+High-rate data (webcam frames, mic audio) does not go over the JSON control
+channel — base64-in-JSON wastes ~33% bandwidth and a big frame would stall
+clipboard/file messages queued behind it on the same socket. Instead:
+
+1. Phone sends `webcam.start` / `audio.mic.start` on the control channel as before.
+2. PC opens (or reuses) a **binary stream listener** on TCP `52123` (TLS,
+   same device certificate as the control channel) and registers a random
+   one-time **stream token** for this request.
+3. PC replies on the control channel with `webcam.stream.info` /
+   `audio.mic.stream.info`: `{ "port": 52123, "token": "..." }`.
+4. Phone opens a *second* TLS connection to that port, sends the token as
+   the first line (`TOKEN:<token>\n`), and the PC hands that socket to the
+   relevant plugin once the token matches a pending registration.
+5. From then on, frames are raw binary, each prefixed with a 4-byte
+   big-endian length and a 1-byte type tag:
+   `[len:4][type:1][payload:len-1]`
+   - `type=1`: webcam JPEG frame
+   - `type=2`: mic Opus packet (opt-in, unverified — see MicPlugin.UseOpus)
+   - `type=3`: mic raw 16-bit PCM (default — 16kHz mono, ~32KB/s)
+6. Either side closes the stream socket to end it; the control-channel
+   `webcam.stop` / `audio.mic.stop` is still sent too, so state cleans up
+   even if the binary socket drops first.
+
+The token is single-use and expires after 30 seconds unclaimed, so a stream
+port being open briefly doesn't let an arbitrary LAN device attach — it still
+needs a token that only came from an already-pinned control connection.
+
+## Security notes
+- Every plugin command is checked against the pinned cert + an explicit
+  per-plugin allow-list set on the PC (tray menu → "Permissions"), so e.g.
+  app-launch can be scoped to a specific folder.
+- File transfer writes only to a sandboxed `LinkSuite/Received/` folder by default.
+- No plugin can read or write Windows credentials, the SAM, LSASS, or the
+  lock-screen credential provider. This is an intentional hard boundary, not
+  a configurable option.

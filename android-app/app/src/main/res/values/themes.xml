@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- All UI is Jetpack Compose (MaterialTheme in each Activity's setContent),
+         so the platform theme only needs to set a sane window background and
+         remove the default action bar. -->
+    <style name="Theme.LinkSuite" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

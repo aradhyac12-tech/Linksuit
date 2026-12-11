@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" /> <!-- call-state for PC audio ducking -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" /> <!-- required for BootReceiver to fire at all -->
+    <uses-permission android:name="android.permission.CAMERA" /> <!-- QR pairing scan only -->
+    <!-- No broad storage permission: all file read/write goes through
+         MediaStore (Download/LinkSuite) and the system file picker, both of
+         which are scoped-storage-safe without READ/WRITE_EXTERNAL_STORAGE. -->
+
+    <application
+        android:name=".LinkSuiteApp"
+        android:allowBackup="false"
+        android:label="LinkSuite"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Theme.LinkSuite">
+
+        <activity android:name=".ui.MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".ui.PairingActivity" android:exported="false" />
+        <activity android:name=".ui.StatsActivity" android:exported="false" />
+        <activity android:name=".ui.MediaActivity" android:exported="false" />
+        <activity android:name=".ui.FilesActivity" android:exported="false" />
+        <activity android:name=".ui.WebcamActivity" android:exported="false" />
+        <activity android:name=".ui.MicActivity" android:exported="false" />
+        <activity android:name=".ui.ScreenshotActivity" android:exported="false" />
+        <activity android:name=".ui.MeetingActivity" android:exported="false" />
+
+        <!-- Always-visible foreground service: persistent notification, no
+             background-only "ghost" operation. -->
+        <service
+            android:name=".transport.LinkForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <receiver android:name=".plugins.BootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+    </application>
+</manifest>
