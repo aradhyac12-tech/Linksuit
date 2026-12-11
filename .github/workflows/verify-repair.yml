@@ -20,6 +20,15 @@ jobs:
           packages: "platform-tools platforms;android-34 build-tools;34.0.0"
       - name: Install npm deps
         run: npm install
+      - name: Sync web assets and fail if committed assets/public had drifted
+        run: |
+          npx cap sync android
+          if ! git diff --quiet -- android/app/src/main/assets/public android/app/src/main/assets/capacitor.config.json android/app/src/main/assets/capacitor.plugins.json; then
+            echo "::error::www/ and the committed android/app/src/main/assets/public (etc.) are out of sync."
+            echo "Run 'npx cap sync android' locally and commit the result."
+            git diff --stat -- android/app/src/main/assets/public android/app/src/main/assets/capacitor.config.json android/app/src/main/assets/capacitor.plugins.json
+            exit 1
+          fi
       - uses: gradle/actions/setup-gradle@v4
       - name: Confirm assets are actually in the repo checkout (the thing that was missing)
         run: |

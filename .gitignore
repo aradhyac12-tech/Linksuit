@@ -12,3 +12,9 @@ windows-service/**/obj/
 windows-service/publish/
 
 .DS_Store
+
+# Capacitor shell (capacitor-shell-diag/www is the source of truth; its
+# node_modules is reinstalled by CI/local `npm install` and shouldn't be
+# committed -- unlike android/app/src/main/assets/public, which IS
+# committed on purpose: see capacitor-shell-diag/android/.gitignore)
+capacitor-shell-diag/node_modules/

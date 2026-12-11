@@ -7,15 +7,47 @@
 <link rel="stylesheet" href="app.css" />
 </head>
 <body>
-  <div class="badge">Shell only - not functional yet</div>
+  <div id="statusBadge" class="badge badge-unpaired">Not paired</div>
   <h1>LinkSuite Companion</h1>
-  <p>
-    This is a placeholder Capacitor web shell. It can be packaged as an Android
-    app, but it does not yet implement PC pairing, clipboard sync, file
-    transfer, webcam/mic streaming, or any of the other LinkSuite features -
-    those require native Android plugin code, the same as the Kotlin project
-    this was derived from.
-  </p>
+
+  <section id="pairForm">
+    <p class="hint">Enter the host/port and pairing code shown by the LinkSuite Windows service.</p>
+    <label>PC address<input id="host" type="text" placeholder="192.168.1.20" autocapitalize="off" autocorrect="off" /></label>
+    <label>Port<input id="port" type="number" value="52122" /></label>
+    <label>Pairing code<input id="code" type="text" placeholder="123456" autocapitalize="off" autocorrect="off" /></label>
+    <button id="pairBtn">Pair with PC</button>
+  </section>
+
+  <section id="pairedPanel" class="hidden">
+    <p>Paired with <strong id="pairedDeviceId"></strong> at <span id="pairedHost"></span></p>
+    <button id="connectBtn">Connect</button>
+    <button id="forgetBtn" class="secondary">Forget pairing</button>
+
+    <div id="connectedPanel" class="hidden">
+      <h2>Clipboard sync</h2>
+      <p class="hint">Push your phone's clipboard to the PC, or read what the PC last sent.</p>
+      <button id="pushClipboardBtn">Push clipboard to PC</button>
+      <div id="lastReceived" class="hidden">
+        <p class="hint">Last received from PC:</p>
+        <pre id="lastReceivedText"></pre>
+      </div>
+
+      <h2>Files</h2>
+      <p class="hint">Send a file to the PC. Files the PC sends are saved to Download/LinkSuite on this phone.</p>
+      <button id="sendFileBtn">Send file to PC</button>
+      <div id="filesReceived"></div>
+
+      <h2>PC screenshot</h2>
+      <button id="screenshotBtn">Take PC screenshot</button>
+      <div id="screenshotResult" class="hidden">
+        <img id="screenshotImage" alt="PC screenshot" />
+        <button id="saveScreenshotBtn" class="secondary">Save to Downloads</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="log"></div>
+
   <script src="app.js"></script>
 </body>
 </html>

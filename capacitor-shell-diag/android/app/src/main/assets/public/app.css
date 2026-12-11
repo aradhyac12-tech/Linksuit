@@ -1,7 +1,30 @@
 body { font-family: sans-serif; margin: 0; padding: 24px; background: #111; color: #eee; }
-h1 { font-size: 1.4rem; }
+h1 { font-size: 1.4rem; margin-top: 0; }
+h2 { font-size: 1.1rem; }
 p { line-height: 1.5; color: #bbb; }
+.hint { color: #888; font-size: 0.9rem; }
 .badge {
-  display: inline-block; background: #c0392b; color: #fff; padding: 4px 10px;
+  display: inline-block; color: #fff; padding: 4px 10px;
   border-radius: 6px; font-size: 0.8rem; margin-bottom: 16px;
 }
+.badge-unpaired { background: #c0392b; }
+.badge-paired { background: #27ae60; }
+label { display: block; margin-bottom: 12px; color: #ccc; font-size: 0.9rem; }
+input {
+  display: block; width: 100%; box-sizing: border-box; margin-top: 4px;
+  padding: 10px; border-radius: 6px; border: 1px solid #444;
+  background: #1c1c1c; color: #eee; font-size: 1rem;
+}
+button {
+  display: block; width: 100%; padding: 12px; margin-top: 10px;
+  border-radius: 6px; border: none; background: #2d7dd2; color: #fff;
+  font-size: 1rem; cursor: pointer;
+}
+button.secondary { background: #333; }
+.hidden { display: none; }
+pre {
+  background: #1c1c1c; padding: 10px; border-radius: 6px; white-space: pre-wrap;
+  word-break: break-word; color: #ddd;
+}
+#log { margin-top: 24px; font-size: 0.8rem; color: #888; }
+.log-line { padding: 4px 0; border-bottom: 1px solid #222; }
