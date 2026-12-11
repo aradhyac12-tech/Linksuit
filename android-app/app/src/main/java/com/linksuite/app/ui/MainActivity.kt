@@ -1,9 +1,12 @@
 package com.linksuite.app.ui
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,15 +17,47 @@ import com.linksuite.app.transport.LinkForegroundService
 import com.linksuite.app.transport.PairingStore
 
 class MainActivity : ComponentActivity() {
+
+    private val requestPermissions = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        // Whatever was granted or denied, start the service either way —
+        // CallStateReporter and the camera/mic screens each check their own
+        // permission before using it, so a denial just disables that one
+        // feature instead of crashing the service.
+        startLinkService()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Start the always-visible foreground service.
-        ContextCompat.startForegroundService(this, Intent(this, LinkForegroundService::class.java))
+        // READ_PHONE_STATE (call-aware auto-mute) and CAMERA (webcam) are
+        // dangerous permissions that need a runtime prompt, not just the
+        // manifest declaration; POST_NOTIFICATIONS needs one on API 33+ for
+        // the persistent service notification to actually show.
+        val needed = buildList {
+            add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.CAMERA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.filter {
+            ContextCompat.checkSelfPermission(this, it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+
+        if (needed.isEmpty()) {
+            startLinkService()
+        } else {
+            requestPermissions.launch(needed.toTypedArray())
+        }
 
         setContent {
             MaterialTheme { HomeScreen() }
         }
+    }
+
+    private fun startLinkService() {
+        ContextCompat.startForegroundService(this, Intent(this, LinkForegroundService::class.java))
     }
 
     @Composable

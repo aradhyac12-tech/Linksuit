@@ -1,14 +1,18 @@
 package com.linksuite.app.plugins
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyManager
+import androidx.core.content.ContextCompat
 import com.linksuite.app.transport.PeerClient
 import org.json.JSONObject
 
 /** Reports phone call state to the PC so it can duck/mute PC audio automatically. */
 class CallStateReporter(context: Context, private val client: PeerClient) {
 
+    private val appContext = context
     private val telephonyManager =
         context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
 
@@ -24,12 +28,28 @@ class CallStateReporter(context: Context, private val client: PeerClient) {
     }
 
     fun start() {
-        @Suppress("DEPRECATION")
-        telephonyManager.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
+        // READ_PHONE_STATE is a dangerous (runtime) permission on API 23+, not
+        // just a manifest declaration — listen() throws SecurityException
+        // immediately if it hasn't been granted, which otherwise crash-loops
+        // the whole foreground service on every app launch. Call-aware
+        // auto-mute is a nice-to-have, not core to the app, so degrade
+        // silently rather than take the service down with it.
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_PHONE_STATE)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            @Suppress("DEPRECATION")
+            telephonyManager.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
+        } catch (_: SecurityException) {
+            // Permission revoked between the check and the call (e.g. user
+            // flipped it in Settings) — same deal, just skip call-state reporting.
+        }
     }
 
     fun stop() {
         @Suppress("DEPRECATION")
-        telephonyManager.listen(listener, PhoneStateListener.LISTEN_NONE)
+        runCatching { telephonyManager.listen(listener, PhoneStateListener.LISTEN_NONE) }
     }
 }
