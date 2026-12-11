@@ -188,6 +188,31 @@ def main():
         sys.exit(1)
     print("INBOUND FILE RECEIVE (PC -> phone) CONFIRMED IN UI", flush=True)
 
+    # 8. Open a meeting link on the PC.
+    meeting_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.openMeetingLink({url:'https://example.com/ci-meeting'})"
+        ".then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    print("MEETING RESULT:", json.dumps(meeting_resp), flush=True)
+    meeting_value = meeting_resp.get("result", {}).get("result", {}).get("value", "")
+    if '"ok":true' not in meeting_value.replace(" ", ""):
+        print(f"FAILED: openMeetingLink did not report ok: {meeting_value!r}", flush=True)
+        sys.exit(1)
+    print("OPEN MEETING LINK CONFIRMED", flush=True)
+
+    # 9. Request PC stats.
+    stats_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.requestStats().then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    print("STATS RESULT:", json.dumps(stats_resp), flush=True)
+    stats_value = stats_resp.get("result", {}).get("result", {}).get("value", "")
+    if '"cpuPercent":12.5' not in stats_value.replace(" ", "") or "mock-pc.exe" not in stats_value:
+        print(f"FAILED: requestStats did not return expected mock data: {stats_value!r}", flush=True)
+        sys.exit(1)
+    print("PC STATS REQUEST CONFIRMED", flush=True)
+
 
 if __name__ == "__main__":
     main()

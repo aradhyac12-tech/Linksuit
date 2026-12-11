@@ -71,6 +71,10 @@ class LinkSuitePlugin : Plugin() {
     // One screenshot request in flight at a time (matches the native app's UX).
     private var pendingScreenshotCall: PluginCall? = null
 
+    // One meeting-open request, and one stats request, in flight at a time.
+    private var pendingMeetingCall: PluginCall? = null
+    private var pendingStatsCall: PluginCall? = null
+
     // Webcam viewer and mic playback: ported from the native app's
     // WebcamActivity/MicActivity, which each open their own StreamClient on
     // the dedicated binary stream port once the PC replies with
@@ -167,6 +171,8 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("screenshot") { envelope -> handleScreenshotEnvelope(envelope) }
         client.onMessage("webcam") { envelope -> handleWebcamEnvelope(peer, envelope) }
         client.onMessage("audio") { envelope -> handleAudioEnvelope(peer, envelope) }
+        client.onMessage("meeting") { envelope -> handleMeetingEnvelope(envelope) }
+        client.onMessage("stats") { envelope -> handleStatsEnvelope(envelope) }
         client.connect()
         peerClient = client
         val ret = JSObject()
@@ -180,6 +186,8 @@ class LinkSuitePlugin : Plugin() {
         stopMicInternal()
         callStateReporter?.stop()
         callStateReporter = null
+        pendingMeetingCall = null
+        pendingStatsCall = null
         peerClient?.disconnect()
         peerClient = null
         call.resolve()
@@ -599,5 +607,79 @@ class LinkSuitePlugin : Plugin() {
         callStateReporter?.stop()
         callStateReporter = null
         call.resolve()
+    }
+
+    // ---- Open a meeting link on the PC (ports MeetingActivity.kt) ----
+    // Manual and one-shot, same as double-clicking the link at the PC: no
+    // scheduling, no unattended join, no mic/camera muting from this app.
+
+    @PluginMethod
+    fun openMeetingLink(call: PluginCall) {
+        val client = peerClient
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        val url = call.getString("url")
+        if (url.isNullOrBlank()) {
+            call.reject("url is required")
+            return
+        }
+        pendingMeetingCall = call
+        client.send("meeting.open", JSONObject().put("url", url))
+    }
+
+    private fun handleMeetingEnvelope(envelope: JSONObject) {
+        if (envelope.getString("type") != "meeting.open.result") return
+        val call = pendingMeetingCall ?: return
+        pendingMeetingCall = null
+        val payload = envelope.getJSONObject("payload")
+        val ret = JSObject()
+        ret.put("ok", payload.optBoolean("ok", false))
+        if (!payload.optBoolean("ok", false)) {
+            ret.put("error", payload.optString("error", "unknown error"))
+        }
+        call.resolve(ret)
+    }
+
+    // ---- PC system stats (ports StatsActivity.kt) ----
+    // One-shot per call; the web UI polls by calling this repeatedly
+    // (StatsActivity.kt polled every 2s while its screen was open -- same
+    // idea, just driven from JS with setInterval instead of a Compose
+    // LaunchedEffect loop).
+
+    @PluginMethod
+    fun requestStats(call: PluginCall) {
+        val client = peerClient
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        pendingStatsCall = call
+        client.send("stats.request", JSONObject())
+    }
+
+    private fun handleStatsEnvelope(envelope: JSONObject) {
+        if (envelope.getString("type") != "stats.snapshot") return
+        val call = pendingStatsCall ?: return
+        pendingStatsCall = null
+        val payload = envelope.getJSONObject("payload")
+        val ret = JSObject()
+        ret.put("cpuPercent", payload.optDouble("cpuPercent", 0.0))
+        ret.put("totalRamMb", payload.optLong("totalRamMb", 0))
+        val processes = com.getcapacitor.JSArray()
+        val topProcesses = payload.optJSONArray("topProcesses")
+        if (topProcesses != null) {
+            for (i in 0 until topProcesses.length()) {
+                val p = topProcesses.getJSONObject(i)
+                val entry = JSObject()
+                entry.put("name", p.getString("name"))
+                entry.put("pid", p.getInt("pid"))
+                entry.put("memMb", p.getLong("memMb"))
+                processes.put(entry)
+            }
+        }
+        ret.put("topProcesses", processes)
+        call.resolve(ret)
     }
 }

@@ -226,5 +226,58 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
+  // ---- Open meeting on PC ----
+  var meetingStatus = document.getElementById("meetingStatus");
+  document.getElementById("meetingOpenBtn").addEventListener("click", function () {
+    var url = document.getElementById("meetingUrl").value;
+    if (!url) return;
+    meetingStatus.textContent = "Opening...";
+    LinkSuite.openMeetingLink({ url: url }).then(function (res) {
+      meetingStatus.textContent = res.ok ? "Opened on PC." : "Failed: " + res.error;
+      logLine(res.ok ? "Meeting opened on PC." : "Meeting open failed: " + res.error);
+    }).catch(function (err) {
+      meetingStatus.textContent = "Failed: " + (err.message || err);
+    });
+  });
+
+  // ---- PC system stats ----
+  var statsResult = document.getElementById("statsResult");
+  var statsSummary = document.getElementById("statsSummary");
+  var statsProcesses = document.getElementById("statsProcesses");
+  var statsBtn = document.getElementById("statsBtn");
+  var statsStopBtn = document.getElementById("statsStopBtn");
+  var statsTimer = null;
+
+  function pollStatsOnce() {
+    LinkSuite.requestStats().then(function (res) {
+      statsResult.classList.remove("hidden");
+      statsSummary.textContent = "CPU: " + res.cpuPercent.toFixed(1) + "% · RAM: " + res.totalRamMb + " MB";
+      statsProcesses.innerHTML = "";
+      (res.topProcesses || []).forEach(function (p) {
+        var li = document.createElement("li");
+        li.textContent = p.name + " (pid " + p.pid + ") - " + p.memMb + " MB";
+        statsProcesses.appendChild(li);
+      });
+    }).catch(function (err) {
+      logLine("Stats request failed: " + (err.message || err));
+    });
+  }
+
+  statsBtn.addEventListener("click", function () {
+    statsBtn.classList.add("hidden");
+    statsStopBtn.classList.remove("hidden");
+    pollStatsOnce();
+    statsTimer = setInterval(pollStatsOnce, 2000);
+    logLine("Watching PC stats...");
+  });
+  statsStopBtn.addEventListener("click", function () {
+    clearInterval(statsTimer);
+    statsTimer = null;
+    statsBtn.classList.remove("hidden");
+    statsStopBtn.classList.add("hidden");
+    statsResult.classList.add("hidden");
+    logLine("Stopped watching PC stats.");
+  });
+
   refreshPairedState();
 });

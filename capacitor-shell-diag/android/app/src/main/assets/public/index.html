@@ -60,6 +60,20 @@
       <p class="hint">Reports this phone's call state (ringing/active/idle) to the PC so it can duck or mute its own audio automatically.</p>
       <button id="callStateBtn">Start reporting call state</button>
       <button id="callStateStopBtn" class="secondary hidden">Stop</button>
+
+      <h2>Open meeting on PC</h2>
+      <p class="hint">Paste a Zoom/Teams/Meet link and open it on the PC, same as clicking it there yourself.</p>
+      <label>Meeting link<input id="meetingUrl" type="text" placeholder="https://zoom.us/j/..." autocapitalize="off" autocorrect="off" /></label>
+      <button id="meetingOpenBtn">Open on PC</button>
+      <p class="hint" id="meetingStatus"></p>
+
+      <h2>PC system stats</h2>
+      <button id="statsBtn">Start watching stats</button>
+      <button id="statsStopBtn" class="secondary hidden">Stop</button>
+      <div id="statsResult" class="hidden">
+        <p id="statsSummary"></p>
+        <ul id="statsProcesses"></ul>
+      </div>
     </div>
   </section>
 

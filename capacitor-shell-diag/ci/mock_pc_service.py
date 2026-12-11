@@ -154,6 +154,36 @@ def handle(conn):
                             flush=True,
                         )
 
+            elif msg["type"] == "meeting.open":
+                url = msg.get("payload", {}).get("url", "")
+                resp = {
+                    "type": "meeting.open.result",
+                    "id": str(uuid.uuid4()),
+                    "ts": int(time.time() * 1000),
+                    "payload": {"ok": True, "url": url},
+                }
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT meeting.open.result for {url}", flush=True)
+
+            elif msg["type"] == "stats.request":
+                resp = {
+                    "type": "stats.snapshot",
+                    "id": str(uuid.uuid4()),
+                    "ts": int(time.time() * 1000),
+                    "payload": {
+                        "cpuPercent": 12.5,
+                        "totalRamMb": 16384,
+                        "topProcesses": [
+                            {"name": "mock-pc.exe", "pid": 4242, "memMb": 256},
+                            {"name": "linksuite-service.exe", "pid": 9000, "memMb": 64},
+                        ],
+                    },
+                }
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT stats.snapshot", flush=True)
+
             elif msg["type"] == "screenshot.request":
                 # 1x1 red PNG, base64-encoded -- enough to prove the round trip end to end.
                 tiny_png = (
