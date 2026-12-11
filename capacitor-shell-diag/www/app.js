@@ -106,5 +106,48 @@ document.addEventListener("DOMContentLoaded", function () {
     logLine("Received clipboard from PC.");
   });
 
+  // ---- Files ----
+  var filesReceived = document.getElementById("filesReceived");
+  document.getElementById("sendFileBtn").addEventListener("click", function () {
+    logLine("Opening file picker...");
+    LinkSuite.pickAndSendFile().then(function (res) {
+      logLine("Sent " + res.name + " (" + res.bytes + " bytes).");
+    }).catch(function (err) {
+      logLine("Send failed: " + (err.message || err));
+    });
+  });
+  LinkSuite.addListener("fileReceived", function (data) {
+    var p = document.createElement("div");
+    p.textContent = "Received: " + data.name;
+    filesReceived.prepend(p);
+    logLine("Received file from PC: " + data.name);
+  });
+
+  // ---- Screenshot ----
+  var screenshotResult = document.getElementById("screenshotResult");
+  var screenshotImage = document.getElementById("screenshotImage");
+  var lastScreenshotData = null;
+  document.getElementById("screenshotBtn").addEventListener("click", function () {
+    logLine("Requesting PC screenshot...");
+    LinkSuite.requestScreenshot().then(function (res) {
+      if (res.ok) {
+        lastScreenshotData = res.data;
+        screenshotImage.src = "data:image/png;base64," + res.data;
+        screenshotResult.classList.remove("hidden");
+        logLine("Captured " + res.width + "x" + res.height + ".");
+      } else {
+        logLine("Screenshot failed: " + res.error);
+      }
+    }).catch(function (err) {
+      logLine("Screenshot request failed: " + (err.message || err));
+    });
+  });
+  document.getElementById("saveScreenshotBtn").addEventListener("click", function () {
+    if (!lastScreenshotData) return;
+    LinkSuite.saveScreenshot({ data: lastScreenshotData }).then(function (res) {
+      logLine("Saved as " + res.name);
+    });
+  });
+
   refreshPairedState();
 });

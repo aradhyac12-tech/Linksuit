@@ -58,13 +58,13 @@ jobs:
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -W -n com.linksuite.companionshell/com.linksuite.app.MainActivity
             sleep 5
-            adb exec-out screencap -p > ../ci/pair-screen-initial.png
-            python3 ../ci/cdp_drive_pairing.py
+            adb exec-out screencap -p > ci/pair-screen-initial.png
+            python3 ci/cdp_drive_pairing.py
             DRIVE_EXIT=$?
-            adb exec-out screencap -p > ../ci/pair-screen-final.png
-            adb logcat -d > ../ci/full-logcat.txt
+            adb exec-out screencap -p > ci/pair-screen-final.png
+            adb logcat -d > ci/full-logcat.txt
             echo "----- mock PC server log -----"
-            cat ../ci/mockpc.log
+            cat ci/mockpc.log
             exit $DRIVE_EXIT
 
       - name: Show results

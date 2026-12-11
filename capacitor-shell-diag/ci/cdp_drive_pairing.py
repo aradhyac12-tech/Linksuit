@@ -110,6 +110,18 @@ def main():
         sys.exit(1)
     print("CLIPBOARD ROUND TRIP (PC -> phone) CONFIRMED IN UI", flush=True)
 
+    # 5. Screenshot request/result round trip.
+    screenshot_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.requestScreenshot().then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    print("SCREENSHOT RESULT:", json.dumps(screenshot_resp), flush=True)
+    screenshot_value = screenshot_resp.get("result", {}).get("result", {}).get("value", "")
+    if '"ok":true' not in screenshot_value.replace(" ", ""):
+        print(f"FAILED: screenshot request did not succeed: {screenshot_value!r}", flush=True)
+        sys.exit(1)
+    print("SCREENSHOT ROUND TRIP (PC -> phone) CONFIRMED", flush=True)
+
 
 if __name__ == "__main__":
     main()

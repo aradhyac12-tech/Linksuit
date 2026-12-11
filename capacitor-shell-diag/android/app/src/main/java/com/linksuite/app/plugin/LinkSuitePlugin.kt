@@ -2,11 +2,20 @@ package com.linksuite.app.plugin
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.linksuite.app.transport.PairedPeer
 import com.linksuite.app.transport.PairingClient
@@ -18,6 +27,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.util.UUID
 
 /**
  * Bridges the web UI to the real LinkSuite pairing/transport code (the same
@@ -38,6 +50,16 @@ class LinkSuitePlugin : Plugin() {
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var peerClient: PeerClient? = null
+
+    // Incoming PC -> phone file transfers in progress, keyed by transferId.
+    private data class InTransfer(val name: String, var stream: OutputStream?)
+    private val incomingTransfers = mutableMapOf<String, InTransfer>()
+
+    // Outbound phone -> PC sends awaiting the PC's file.ack before chunking starts.
+    private val pendingOutboundAcks = mutableMapOf<String, () -> Unit>()
+
+    // One screenshot request in flight at a time (matches the native app's UX).
+    private var pendingScreenshotCall: PluginCall? = null
 
     @PluginMethod
     fun pair(call: PluginCall) {
@@ -121,6 +143,8 @@ class LinkSuitePlugin : Plugin() {
                 notifyListeners("clipboardReceived", data)
             }
         }
+        client.onMessage("file") { envelope -> handleFileEnvelope(client, envelope) }
+        client.onMessage("screenshot") { envelope -> handleScreenshotEnvelope(envelope) }
         client.connect()
         peerClient = client
         val ret = JSObject()
@@ -178,5 +202,170 @@ class LinkSuitePlugin : Plugin() {
     private fun setLocalClipboard(text: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("LinkSuite", text))
+    }
+
+    // ---- File sharing (ports IncomingFileReceiver + FilesActivity's send flow) ----
+
+    @PluginMethod
+    fun pickAndSendFile(call: PluginCall) {
+        if (peerClient == null) {
+            call.reject("Not connected")
+            return
+        }
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*" }
+        startActivityForResult(call, intent, "onFilePicked")
+    }
+
+    @ActivityCallback
+    private fun onFilePicked(call: PluginCall?, result: androidx.activity.result.ActivityResult) {
+        if (call == null) return
+        val uri = result.data?.data
+        val client = peerClient
+        if (uri == null || client == null) {
+            call.reject("No file selected or not connected")
+            return
+        }
+        try {
+            val name = queryDisplayName(uri) ?: "file"
+            val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArrayOutputStream()
+                input.copyTo(buffer)
+                buffer.toByteArray()
+            } ?: ByteArray(0)
+            val transferId = UUID.randomUUID().toString()
+
+            pendingOutboundAcks[transferId] = {
+                sendFileChunks(client, transferId, bytes)
+                val ret = JSObject()
+                ret.put("status", "sent")
+                ret.put("name", name)
+                ret.put("bytes", bytes.size)
+                call.resolve(ret)
+            }
+            client.send("file.offer", JSONObject().put("name", name).put("size", bytes.size), id = transferId)
+        } catch (e: Exception) {
+            call.reject(e.message ?: "Failed to read file")
+        }
+    }
+
+    private fun sendFileChunks(client: PeerClient, transferId: String, bytes: ByteArray) {
+        val chunkSize = 64 * 1024
+        var offset = 0
+        while (offset < bytes.size) {
+            val end = minOf(offset + chunkSize, bytes.size)
+            client.send(
+                "file.chunk",
+                JSONObject()
+                    .put("transferId", transferId)
+                    .put("data", android.util.Base64.encodeToString(bytes.copyOfRange(offset, end), android.util.Base64.NO_WRAP))
+                    .put("final", end >= bytes.size)
+            )
+            offset = end
+        }
+    }
+
+    private fun handleFileEnvelope(client: PeerClient, envelope: JSONObject) {
+        when (envelope.getString("type")) {
+            "file.ack" -> {
+                pendingOutboundAcks.remove(envelope.getString("id"))?.invoke()
+            }
+            "file.offer" -> {
+                val payload = envelope.getJSONObject("payload")
+                val name = payload.getString("name")
+                val transferId = envelope.getString("id")
+                val stream = openDownloadStream(name)
+                incomingTransfers[transferId] = InTransfer(name, stream)
+                client.send("file.ack", JSONObject().put("accepted", true).put("forSend", true), id = transferId)
+            }
+            "file.chunk" -> {
+                val payload = envelope.getJSONObject("payload")
+                val id = payload.getString("transferId")
+                val t = incomingTransfers[id] ?: return
+                val bytes = android.util.Base64.decode(payload.getString("data"), android.util.Base64.NO_WRAP)
+                t.stream?.write(bytes)
+                if (payload.getBoolean("final")) {
+                    t.stream?.close()
+                    incomingTransfers.remove(id)
+                    val data = JSObject()
+                    data.put("name", t.name)
+                    notifyListeners("fileReceived", data)
+                }
+            }
+        }
+    }
+
+    private fun openDownloadStream(name: String): OutputStream? {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/LinkSuite")
+        }
+        val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        return uri?.let { context.contentResolver.openOutputStream(it) }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (cursor.moveToFirst() && nameIndex >= 0) return cursor.getString(nameIndex)
+        }
+        return null
+    }
+
+    // ---- PC screenshot (ports ScreenshotActivity's request/result flow) ----
+
+    @PluginMethod
+    fun requestScreenshot(call: PluginCall) {
+        val client = peerClient
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        pendingScreenshotCall = call
+        client.send("screenshot.request", JSONObject())
+    }
+
+    private fun handleScreenshotEnvelope(envelope: JSONObject) {
+        if (envelope.getString("type") != "screenshot.result") return
+        val call = pendingScreenshotCall ?: return
+        pendingScreenshotCall = null
+        val payload = envelope.getJSONObject("payload")
+        val ret = JSObject()
+        if (payload.optBoolean("ok", false)) {
+            ret.put("ok", true)
+            ret.put("data", payload.getString("data")) // base64 PNG, rendered directly by the web UI
+            ret.put("width", payload.optInt("width"))
+            ret.put("height", payload.optInt("height"))
+        } else {
+            ret.put("ok", false)
+            ret.put("error", payload.optString("error", "unknown error"))
+        }
+        call.resolve(ret)
+    }
+
+    @PluginMethod
+    fun saveScreenshot(call: PluginCall) {
+        val base64 = call.getString("data")
+        if (base64.isNullOrBlank()) {
+            call.reject("No image data")
+            return
+        }
+        val bytes = android.util.Base64.decode(base64, android.util.Base64.NO_WRAP)
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val name = "linksuite-screenshot-${System.currentTimeMillis()}.png"
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, "image/png")
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/LinkSuite")
+        }
+        val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        if (uri == null) {
+            call.reject("Could not create download entry")
+            return
+        }
+        context.contentResolver.openOutputStream(uri)?.use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
+        val ret = JSObject()
+        ret.put("status", "saved")
+        ret.put("name", name)
+        call.resolve(ret)
     }
 }

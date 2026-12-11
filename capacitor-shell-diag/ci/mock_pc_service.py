@@ -74,6 +74,20 @@ def handle(conn):
                 break
             msg = json.loads(line.decode("utf-8"))
             print(f"MOCKPC RECEIVED {msg['type']} payload={msg.get('payload')}", flush=True)
+            if msg["type"] == "screenshot.request":
+                # 1x1 red PNG, base64-encoded -- enough to prove the round trip end to end.
+                tiny_png = (
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                )
+                resp = {
+                    "type": "screenshot.result",
+                    "id": str(uuid.uuid4()),
+                    "ts": int(time.time() * 1000),
+                    "payload": {"ok": True, "data": tiny_png, "width": 1, "height": 1},
+                }
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT screenshot.result", flush=True)
     except Exception as e:
         print(f"MOCKPC connection error: {e}", flush=True)
     finally:
