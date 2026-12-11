@@ -21,10 +21,13 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
+      # Pass an explicit `packages` list: the action's own default list
+      # includes the legacy "tools" package, which Google has removed from
+      # the SDK repository, so the default install fails before it even
+      # gets to licenses/platforms.
       - uses: android-actions/setup-android@v3
-
-      - name: Install required SDK packages
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
 
       # No committed Gradle wrapper (this repo was built in an environment
       # without internet access to Gradle's distribution server to generate
