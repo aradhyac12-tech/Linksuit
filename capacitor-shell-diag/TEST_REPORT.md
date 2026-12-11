@@ -163,10 +163,48 @@ All steps green, including:
 | Clipboard push (phone → PC) | ✅ Executed — passed (real `ClipboardManager` read, real envelope sent) |
 | Clipboard receive (PC → phone), rendered in real UI | ✅ Executed — passed |
 | Screenshot request/result round trip | ✅ Executed — passed |
-| File sharing (`pickAndSendFile`, incoming `file.offer`/`file.chunk`) | ❌ Not executed — needs a real file-picker UI interaction (`ACTION_GET_CONTENT`), which this CDP-based driver can't trigger (that's a native Android intent, not WebView JS); code was written and compiles as part of the same debug APK that passed this run, but the actual chunked transfer has not been exercised end to end |
+| File sharing, outbound (phone -> PC) | ✅ Executed — passed, in run `48883557952`: `debugSendTestFile` (a test-only stand-in for the real file-picker Activity a scripted test can't drive — see Round 4 below) sent 20 bytes end to end; the mock PC reassembled and logged the exact content, `hello-from-the-phone`, byte for byte |
+| File sharing, inbound (PC -> phone) | ✅ Executed — passed, same run: the mock PC's proactive `file.offer` was accepted, acked, and its `file.chunk` landed in the real `#filesReceived` DOM element (`"Received: mockpc-test.txt"`) |
+| File sharing via the real file-picker UI (`pickAndSendFile`/`ACTION_GET_CONTENT`), and multi-chunk (>64KB) transfers | ❌ Not executed — `debugSendTestFile` shares all of `pickAndSendFile`'s code past the point a URI/bytes are in hand (see Round 4), but the picker Activity itself and chunking across multiple `file.chunk` messages (the test file was under 64KB) remain unexercised |
 | Pairing/clipboard/screenshot against the user's own real Windows service (not the mock) | ❌ Not executed — no access to the user's PC from this environment; the mock speaks the identical protocol the real service implements (`Core/Envelope.cs`, `Plugins/ClipboardPlugin.cs`), but this is not a substitute for testing against the real service |
 | Physical Android device | ❌ Not executed — emulator only, as with all prior rounds |
 | Webcam/mic streaming, call-aware muting, meeting link, connection stats | ❌ Not started — not yet ported into this Capacitor shell |
+
+## Round 4 — file sharing verified end to end, both directions (run `48883557952`)
+
+Extended the same mock-PC + CDP harness to cover real file transfer.
+
+- **Outbound (phone -> PC)**: a scripted `Runtime.evaluate` call can't
+  drive Android's native `ACTION_GET_CONTENT` file-picker Activity (it
+  isn't WebView JS), so a test-only `LinkSuitePlugin.debugSendTestFile
+  (name, text)` method was added, mirroring the existing
+  `debugSetClipboard` precedent. It shares the same `offerAndSendFile()`
+  code as the real `onFilePicked()` picker-result handler — only how the
+  bytes are obtained differs (supplied directly vs. read from a picked
+  URI); the `file.offer` -> `file.ack` -> `file.chunk` wire exchange
+  itself is identical and genuinely exercised.
+  - Result: `{"status":"sent","name":"ci-outbound-test.txt","bytes":20}`
+  - The mock PC service reassembled the received chunk and logged:
+    `MOCKPC FILE RECEIVED name=ci-outbound-test.txt bytes=20
+    content=b'hello-from-the-phone'` — exact byte-for-byte match with
+    what was sent.
+- **Inbound (PC -> phone)**: `mock_pc_service.py` now proactively sends a
+  `file.offer` ~7s after connect, waits for the phone's `file.ack`, then
+  sends one `file.chunk`. This exercises `LinkSuitePlugin`'s real
+  `handleFileEnvelope` incoming-file path (MediaStore Downloads write,
+  `fileReceived` listener).
+  - Result: `filesReceived DOM: "Received: mockpc-test.txt"` — the real
+    UI updated from the real listener.
+- Full logcat scanned for `FATAL`/`has died` — zero matches, same as
+  every prior round.
+
+**Not yet exercised** (stated plainly, not glossed over): a file picked
+through the real system file-picker UI by an actual user interaction,
+and a transfer spanning more than one `file.chunk` message (the test
+file was 20 bytes, well under the 64KB chunk size) — the chunking loop
+itself (`sendFileChunks`) is simple enough that this is a reasonable
+residual risk, not a reason to doubt the result above, but it is
+explicitly not something this test proves.
 
 ## What was directly inspected from the user's own actual crashing build
 (not reproduced from source — the literal file they uploaded):
