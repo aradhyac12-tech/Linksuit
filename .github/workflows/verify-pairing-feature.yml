@@ -72,8 +72,10 @@ jobs:
             adb shell am start -W -n com.linksuite.companionshell/com.linksuite.app.MainActivity
             sleep 5
             adb exec-out screencap -p > ci/pair-screen-initial.png
+            set +e
             python3 ci/cdp_drive_pairing.py
             DRIVE_EXIT=$?
+            set -e
             adb exec-out screencap -p > ci/pair-screen-final.png
             adb logcat -d > ci/full-logcat.txt
             echo "----- mock PC server log -----"
