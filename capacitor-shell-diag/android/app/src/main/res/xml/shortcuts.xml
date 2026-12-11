@@ -4,8 +4,8 @@
         android:shortcutId="diagnostics"
         android:enabled="true"
         android:icon="@mipmap/ic_launcher"
-        android:shortcutShortLabel="Diagnostics"
-        android:shortcutLongLabel="LinkSuite Diagnostics">
+        android:shortcutShortLabel="@string/shortcut_diagnostics_short"
+        android:shortcutLongLabel="@string/shortcut_diagnostics_long">
         <intent
             android:action="android.intent.action.MAIN"
             android:targetPackage="com.linksuite.companionshell"

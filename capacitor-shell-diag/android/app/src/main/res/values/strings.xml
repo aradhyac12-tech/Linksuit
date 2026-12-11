@@ -2,6 +2,8 @@
 <resources>
     <string name="app_name">LinkSuite Companion</string>
     <string name="title_activity_main">LinkSuite Companion</string>
+    <string name="shortcut_diagnostics_short">Diagnostics</string>
+    <string name="shortcut_diagnostics_long">LinkSuite Diagnostics</string>
     <string name="package_name">com.linksuite.app</string>
     <string name="custom_url_scheme">com.linksuite.app</string>
 </resources>
