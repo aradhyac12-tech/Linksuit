@@ -237,9 +237,8 @@ class LinkSuitePlugin : Plugin() {
     private fun onFilePicked(call: PluginCall?, result: androidx.activity.result.ActivityResult) {
         if (call == null) return
         val uri = result.data?.data
-        val client = peerClient
-        if (uri == null || client == null) {
-            call.reject("No file selected or not connected")
+        if (uri == null) {
+            call.reject("No file selected")
             return
         }
         try {
@@ -249,20 +248,49 @@ class LinkSuitePlugin : Plugin() {
                 input.copyTo(buffer)
                 buffer.toByteArray()
             } ?: ByteArray(0)
-            val transferId = UUID.randomUUID().toString()
-
-            pendingOutboundAcks[transferId] = {
-                sendFileChunks(client, transferId, bytes)
-                val ret = JSObject()
-                ret.put("status", "sent")
-                ret.put("name", name)
-                ret.put("bytes", bytes.size)
-                call.resolve(ret)
-            }
-            client.send("file.offer", JSONObject().put("name", name).put("size", bytes.size), id = transferId)
+            offerAndSendFile(call, name, bytes)
         } catch (e: Exception) {
             call.reject(e.message ?: "Failed to read file")
         }
+    }
+
+    // Shared by the real file-picker path (onFilePicked) and the CI test-only
+    // path (debugSendTestFile): sends file.offer, then on file.ack chunks the
+    // bytes out via sendFileChunks -- the actual wire behavior under test.
+    private fun offerAndSendFile(call: PluginCall, name: String, bytes: ByteArray) {
+        val client = peerClient
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        val transferId = UUID.randomUUID().toString()
+        pendingOutboundAcks[transferId] = {
+            sendFileChunks(client, transferId, bytes)
+            val ret = JSObject()
+            ret.put("status", "sent")
+            ret.put("name", name)
+            ret.put("bytes", bytes.size)
+            call.resolve(ret)
+        }
+        client.send("file.offer", JSONObject().put("name", name).put("size", bytes.size), id = transferId)
+    }
+
+    // Test-only helper, mirroring debugSetClipboard(): exercises the exact
+    // same file.offer -> file.ack -> file.chunk(s) send path as
+    // pickAndSendFile(), but with bytes supplied directly instead of from an
+    // ACTION_GET_CONTENT picker result. This exists because a scripted CDP
+    // test running Runtime.evaluate calls has no way to drive the system
+    // document picker (it's a native Activity, not WebView JS, and opening
+    // it requires a foreground user-style interaction this harness doesn't
+    // have). Everything downstream of "we have file bytes and a name" --
+    // the offer/ack handshake and chunked base64 transfer -- is identical
+    // to the real picker path and is genuinely exercised. Not called
+    // anywhere in www/.
+    @PluginMethod
+    fun debugSendTestFile(call: PluginCall) {
+        val name = call.getString("name") ?: "test.txt"
+        val text = call.getString("text") ?: ""
+        offerAndSendFile(call, name, text.toByteArray(Charsets.UTF_8))
     }
 
     private fun sendFileChunks(client: PeerClient, transferId: String, bytes: ByteArray) {

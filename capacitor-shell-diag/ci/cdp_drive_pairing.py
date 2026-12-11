@@ -152,6 +152,42 @@ def main():
         sys.exit(1)
     print("SCREENSHOT ROUND TRIP (PC -> phone) CONFIRMED", flush=True)
 
+    # 6. Outbound file send (phone -> PC), via the debugSendTestFile test
+    # helper (see LinkSuitePlugin.kt for why: a scripted CDP test can't
+    # drive the native ACTION_GET_CONTENT file picker). This still
+    # genuinely exercises the real file.offer/file.ack/file.chunk wire
+    # protocol end to end against the mock PC service.
+    send_file_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.debugSendTestFile({name:'ci-outbound-test.txt',"
+        "text:'hello-from-the-phone'}).then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    print("SEND FILE RESULT:", json.dumps(send_file_resp), flush=True)
+    send_file_value = send_file_resp.get("result", {}).get("result", {}).get("value", "")
+    if '"status":"sent"' not in send_file_value.replace(" ", ""):
+        print(f"FAILED: debugSendTestFile did not report sent: {send_file_value!r}", flush=True)
+        sys.exit(1)
+    print("OUTBOUND FILE SEND (phone -> PC) CONFIRMED", flush=True)
+
+    # 7. Inbound file receive (PC -> phone): the mock PC service proactively
+    # offers a file ~7s after connect. Poll the UI for a few seconds for the
+    # fileReceived listener to have fired and updated the DOM.
+    received_file_text = ""
+    for _ in range(12):
+        time.sleep(1)
+        poll = eval_js(
+            "(function(){var el=document.getElementById('filesReceived');"
+            "return el ? el.textContent : '';})()"
+        )
+        received_file_text = poll.get("result", {}).get("result", {}).get("value", "")
+        if "mockpc-test.txt" in received_file_text:
+            break
+    print("filesReceived DOM:", json.dumps(received_file_text), flush=True)
+    if "mockpc-test.txt" not in received_file_text:
+        print(f"FAILED: expected 'mockpc-test.txt' in filesReceived UI, got {received_file_text!r}", flush=True)
+        sys.exit(1)
+    print("INBOUND FILE RECEIVE (PC -> phone) CONFIRMED IN UI", flush=True)
+
 
 if __name__ == "__main__":
     main()

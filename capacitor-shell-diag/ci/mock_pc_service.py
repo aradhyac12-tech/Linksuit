@@ -16,6 +16,7 @@ logged to stdout (so the test harness can grep for them), and a
 clipboard.push is sent back once per connection so the round trip can be
 verified from the Android side too.
 """
+import base64
 import json
 import socket
 import ssl
@@ -68,13 +69,92 @@ def handle(conn):
 
         threading.Thread(target=push_later, daemon=True).start()
 
+        # Proactively offer a small file to the phone a few seconds in, to
+        # exercise the PC -> phone inbound file transfer path too (the
+        # phone -> PC outbound path is exercised separately via
+        # LinkSuitePlugin.debugSendTestFile, since a scripted test can't
+        # drive the Android file-picker UI).
+        file_lock = threading.Lock()
+        pending_file_ack = {"id": None}
+
+        def offer_file_later():
+            time.sleep(7)
+            transfer_id = str(uuid.uuid4())
+            content = b"hello-from-mock-pc-file"
+            with file_lock:
+                pending_file_ack["id"] = transfer_id
+                pending_file_ack["content"] = content
+            offer = {
+                "type": "file.offer",
+                "id": transfer_id,
+                "ts": int(time.time() * 1000),
+                "payload": {"name": "mockpc-test.txt", "size": len(content)},
+            }
+            try:
+                f.write((json.dumps(offer) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT file.offer {transfer_id}", flush=True)
+            except Exception as e:
+                print(f"MOCKPC file offer failed: {e}", flush=True)
+
+        threading.Thread(target=offer_file_later, daemon=True).start()
+
+        received_chunks = {}
+
         while True:
             line = f.readline()
             if not line:
                 break
             msg = json.loads(line.decode("utf-8"))
             print(f"MOCKPC RECEIVED {msg['type']} payload={msg.get('payload')}", flush=True)
-            if msg["type"] == "screenshot.request":
+
+            if msg["type"] == "file.ack":
+                with file_lock:
+                    if msg.get("id") == pending_file_ack.get("id") and msg.get("payload", {}).get("accepted"):
+                        content = pending_file_ack["content"]
+                        chunk = {
+                            "type": "file.chunk",
+                            "id": str(uuid.uuid4()),
+                            "ts": int(time.time() * 1000),
+                            "payload": {
+                                "transferId": pending_file_ack["id"],
+                                "data": base64.b64encode(content).decode("ascii"),
+                                "final": True,
+                            },
+                        }
+                        f.write((json.dumps(chunk) + "\n").encode("utf-8"))
+                        f.flush()
+                        print("MOCKPC SENT file.chunk (final) for PC->phone test file", flush=True)
+
+            elif msg["type"] == "file.offer":
+                # Phone -> PC outbound test (via debugSendTestFile): accept
+                # every offer and reassemble the chunks that follow.
+                transfer_id = msg.get("id")
+                received_chunks[transfer_id] = {"name": msg.get("payload", {}).get("name"), "data": b""}
+                ack = {
+                    "type": "file.ack",
+                    "id": transfer_id,
+                    "ts": int(time.time() * 1000),
+                    "payload": {"accepted": True, "forSend": True},
+                }
+                f.write((json.dumps(ack) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT file.ack for inbound offer {transfer_id}", flush=True)
+
+            elif msg["type"] == "file.chunk":
+                payload = msg.get("payload", {})
+                tid = payload.get("transferId")
+                entry = received_chunks.get(tid)
+                if entry is not None:
+                    entry["data"] += base64.b64decode(payload.get("data", ""))
+                    if payload.get("final"):
+                        print(
+                            f"MOCKPC FILE RECEIVED name={entry['name']} "
+                            f"bytes={len(entry['data'])} content={entry['data']!r}",
+                            flush=True,
+                        )
+
+            elif msg["type"] == "screenshot.request":
                 # 1x1 red PNG, base64-encoded -- enough to prove the round trip end to end.
                 tiny_png = (
                     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
