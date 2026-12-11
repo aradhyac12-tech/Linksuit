@@ -43,6 +43,23 @@
         <img id="screenshotImage" alt="PC screenshot" />
         <button id="saveScreenshotBtn" class="secondary">Save to Downloads</button>
       </div>
+
+      <h2>PC webcam</h2>
+      <button id="webcamBtn">Watch PC webcam</button>
+      <button id="webcamStopBtn" class="secondary hidden">Stop</button>
+      <div id="webcamResult" class="hidden">
+        <img id="webcamImage" alt="PC webcam feed" />
+      </div>
+
+      <h2>PC microphone</h2>
+      <button id="micBtn">Listen to PC microphone</button>
+      <button id="micStopBtn" class="secondary hidden">Stop</button>
+      <p class="hint" id="micStatus"></p>
+
+      <h2>Call-aware auto-mute</h2>
+      <p class="hint">Reports this phone's call state (ringing/active/idle) to the PC so it can duck or mute its own audio automatically.</p>
+      <button id="callStateBtn">Start reporting call state</button>
+      <button id="callStateStopBtn" class="secondary hidden">Stop</button>
     </div>
   </section>
 

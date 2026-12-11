@@ -11,17 +11,22 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.Manifest
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import com.linksuite.app.transport.PairedPeer
 import com.linksuite.app.transport.PairingClient
 import com.linksuite.app.transport.PairingResult
 import com.linksuite.app.transport.PairingStore
 import com.linksuite.app.transport.PeerClient
+import com.linksuite.app.transport.StreamClient
+import com.linksuite.app.transport.StreamFrameType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,7 +50,12 @@ import java.util.UUID
  * first slice. Backgrounding it persistently is the natural next step once
  * this is verified working.
  */
-@CapacitorPlugin(name = "LinkSuite")
+@CapacitorPlugin(
+    name = "LinkSuite",
+    permissions = [
+        Permission(strings = [Manifest.permission.READ_PHONE_STATE], alias = "phoneState")
+    ]
+)
 class LinkSuitePlugin : Plugin() {
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -60,6 +70,16 @@ class LinkSuitePlugin : Plugin() {
 
     // One screenshot request in flight at a time (matches the native app's UX).
     private var pendingScreenshotCall: PluginCall? = null
+
+    // Webcam viewer and mic playback: ported from the native app's
+    // WebcamActivity/MicActivity, which each open their own StreamClient on
+    // the dedicated binary stream port once the PC replies with
+    // webcam.stream.info / audio.mic.stream.info.
+    private var webcamStreamClient: StreamClient? = null
+    private var micStreamClient: StreamClient? = null
+    private var pcmPlayer: PcmAudioPlayer? = null
+    private var opusPlayer: OpusAudioPlayer? = null
+    private var callStateReporter: CallStateReporter? = null
 
     @PluginMethod
     fun pair(call: PluginCall) {
@@ -145,6 +165,8 @@ class LinkSuitePlugin : Plugin() {
         }
         client.onMessage("file") { envelope -> handleFileEnvelope(client, envelope) }
         client.onMessage("screenshot") { envelope -> handleScreenshotEnvelope(envelope) }
+        client.onMessage("webcam") { envelope -> handleWebcamEnvelope(peer, envelope) }
+        client.onMessage("audio") { envelope -> handleAudioEnvelope(peer, envelope) }
         client.connect()
         peerClient = client
         val ret = JSObject()
@@ -154,6 +176,10 @@ class LinkSuitePlugin : Plugin() {
 
     @PluginMethod
     fun disconnect(call: PluginCall) {
+        stopWebcamInternal()
+        stopMicInternal()
+        callStateReporter?.stop()
+        callStateReporter = null
         peerClient?.disconnect()
         peerClient = null
         call.resolve()
@@ -412,5 +438,166 @@ class LinkSuitePlugin : Plugin() {
         ret.put("status", "saved")
         ret.put("name", name)
         call.resolve(ret)
+    }
+
+    // ---- Webcam viewer (ports WebcamActivity's stream-open flow) ----
+
+    @PluginMethod
+    fun requestWebcamStream(call: PluginCall) {
+        val client = peerClient
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        stopWebcamInternal() // only one webcam stream at a time, matching the native UX
+        client.send("webcam.start", JSONObject())
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun stopWebcamStream(call: PluginCall) {
+        stopWebcamInternal()
+        peerClient?.send("webcam.stop", JSONObject())
+        call.resolve()
+    }
+
+    private fun stopWebcamInternal() {
+        webcamStreamClient?.stop()
+        webcamStreamClient = null
+    }
+
+    private fun handleWebcamEnvelope(peer: PairedPeer, envelope: JSONObject) {
+        when (envelope.getString("type")) {
+            "webcam.stream.info" -> {
+                val payload = envelope.getJSONObject("payload")
+                val port = payload.getInt("port")
+                val token = payload.getString("token")
+                webcamStreamClient = StreamClient(
+                    host = peer.host, port = port, token = token,
+                    expectedFingerprint = peer.certFingerprint
+                ) { type, data ->
+                    if (type == StreamFrameType.WEBCAM_JPEG) {
+                        val frame = JSObject()
+                        frame.put("data", android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP))
+                        notifyListeners("webcamFrame", frame)
+                    }
+                }.also { it.start() }
+            }
+            "webcam.error" -> {
+                val error = JSObject()
+                error.put("message", envelope.getJSONObject("payload").optString("message"))
+                notifyListeners("webcamError", error)
+            }
+        }
+    }
+
+    // ---- PC microphone playback (ports MicActivity's stream-open flow) ----
+
+    @PluginMethod
+    fun requestMicStream(call: PluginCall) {
+        val client = peerClient
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        stopMicInternal() // only one mic stream at a time, matching the native UX
+        client.send("audio.mic.start", JSONObject())
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun stopMicStream(call: PluginCall) {
+        stopMicInternal()
+        peerClient?.send("audio.mic.stop", JSONObject())
+        call.resolve()
+    }
+
+    private fun stopMicInternal() {
+        micStreamClient?.stop()
+        micStreamClient = null
+        pcmPlayer?.stop()
+        pcmPlayer = null
+        opusPlayer?.stop()
+        opusPlayer = null
+    }
+
+    private fun handleAudioEnvelope(peer: PairedPeer, envelope: JSONObject) {
+        if (envelope.getString("type") != "audio.mic.stream.info") return
+        val payload = envelope.getJSONObject("payload")
+        val port = payload.getInt("port")
+        val token = payload.getString("token")
+        val sampleRate = payload.getInt("sampleRate")
+        val channels = payload.getInt("channels")
+        val codec = payload.optString("codec", "pcm16")
+
+        // Defaults to PcmAudioPlayer (guaranteed correct); only uses the
+        // opt-in, unverified OpusAudioPlayer if the PC explicitly reports
+        // codec:"opus" -- same precedent as the native MicActivity.kt.
+        if (codec == "opus") {
+            val preSkip = payload.optInt("preSkip", 0)
+            val player = OpusAudioPlayer(sampleRate, channels, preSkip).also { it.start() }
+            opusPlayer = player
+            micStreamClient = StreamClient(peer.host, port, token, peer.certFingerprint) { type, data ->
+                if (type == StreamFrameType.MIC_OPUS) player.feed(data)
+            }.also { it.start() }
+        } else {
+            val player = PcmAudioPlayer(sampleRate, channels).also { it.start() }
+            pcmPlayer = player
+            micStreamClient = StreamClient(peer.host, port, token, peer.certFingerprint) { type, data ->
+                if (type == StreamFrameType.MIC_PCM) player.feed(data)
+            }.also { it.start() }
+        }
+    }
+
+    // ---- Call-aware auto-mute (ports CallStateReporter.kt) ----
+    // Reports phone call state (ringing/active/idle) to the PC so it can
+    // duck/mute its own audio automatically. READ_PHONE_STATE is a runtime
+    // (dangerous) permission -- the request/callback pair below follows the
+    // same "degrade silently if denied" behavior CallStateReporter itself
+    // already has as a second line of defense.
+
+    @PluginMethod
+    fun startCallStateReporting(call: PluginCall) {
+        val client = peerClient
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        if (getPermissionState("phoneState") != com.getcapacitor.PermissionState.GRANTED) {
+            requestPermissionForAlias("phoneState", call, "onPhoneStatePermissionResult")
+            return
+        }
+        beginCallStateReporting(client, call)
+    }
+
+    @PermissionCallback
+    private fun onPhoneStatePermissionResult(call: PluginCall) {
+        val client = peerClient
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        // CallStateReporter.start() itself re-checks the permission and
+        // degrades silently if it's still not granted, so this proceeds
+        // either way -- matching the native app's "nice-to-have, not core"
+        // treatment of this feature.
+        beginCallStateReporting(client, call)
+    }
+
+    private fun beginCallStateReporting(client: PeerClient, call: PluginCall) {
+        callStateReporter?.stop()
+        val reporter = CallStateReporter(context, client)
+        reporter.start()
+        callStateReporter = reporter
+        val ret = JSObject()
+        ret.put("granted", getPermissionState("phoneState") == com.getcapacitor.PermissionState.GRANTED)
+        call.resolve(ret)
+    }
+
+    @PluginMethod
+    fun stopCallStateReporting(call: PluginCall) {
+        callStateReporter?.stop()
+        callStateReporter = null
+        call.resolve()
     }
 }

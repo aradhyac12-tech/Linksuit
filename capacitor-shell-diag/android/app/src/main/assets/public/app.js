@@ -149,5 +149,82 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
+  // ---- Webcam ----
+  var webcamResult = document.getElementById("webcamResult");
+  var webcamImage = document.getElementById("webcamImage");
+  var webcamBtn = document.getElementById("webcamBtn");
+  var webcamStopBtn = document.getElementById("webcamStopBtn");
+  webcamBtn.addEventListener("click", function () {
+    LinkSuite.requestWebcamStream().then(function () {
+      logLine("Requested PC webcam stream...");
+      webcamResult.classList.remove("hidden");
+      webcamBtn.classList.add("hidden");
+      webcamStopBtn.classList.remove("hidden");
+    }).catch(function (err) {
+      logLine("Webcam request failed: " + (err.message || err));
+    });
+  });
+  webcamStopBtn.addEventListener("click", function () {
+    LinkSuite.stopWebcamStream().then(function () {
+      webcamResult.classList.add("hidden");
+      webcamBtn.classList.remove("hidden");
+      webcamStopBtn.classList.add("hidden");
+      logLine("Stopped PC webcam stream.");
+    });
+  });
+  LinkSuite.addListener("webcamFrame", function (data) {
+    webcamImage.src = "data:image/jpeg;base64," + data.data;
+  });
+  LinkSuite.addListener("webcamError", function (data) {
+    logLine("Webcam error: " + data.message);
+  });
+
+  // ---- Microphone ----
+  var micStatus = document.getElementById("micStatus");
+  var micBtn = document.getElementById("micBtn");
+  var micStopBtn = document.getElementById("micStopBtn");
+  micBtn.addEventListener("click", function () {
+    LinkSuite.requestMicStream().then(function () {
+      micStatus.textContent = "Connecting...";
+      micBtn.classList.add("hidden");
+      micStopBtn.classList.remove("hidden");
+      logLine("Requested PC microphone stream...");
+    }).catch(function (err) {
+      logLine("Mic request failed: " + (err.message || err));
+    });
+  });
+  micStopBtn.addEventListener("click", function () {
+    LinkSuite.stopMicStream().then(function () {
+      micStatus.textContent = "";
+      micBtn.classList.remove("hidden");
+      micStopBtn.classList.add("hidden");
+      logLine("Stopped PC microphone stream.");
+    });
+  });
+
+  // ---- Call-aware auto-mute ----
+  var callStateBtn = document.getElementById("callStateBtn");
+  var callStateStopBtn = document.getElementById("callStateStopBtn");
+  callStateBtn.addEventListener("click", function () {
+    LinkSuite.startCallStateReporting().then(function (res) {
+      if (res.granted) {
+        logLine("Reporting call state to PC.");
+      } else {
+        logLine("Phone-state permission not granted; call-state reporting is off.");
+      }
+      callStateBtn.classList.add("hidden");
+      callStateStopBtn.classList.remove("hidden");
+    }).catch(function (err) {
+      logLine("Could not start call-state reporting: " + (err.message || err));
+    });
+  });
+  callStateStopBtn.addEventListener("click", function () {
+    LinkSuite.stopCallStateReporting().then(function () {
+      callStateBtn.classList.remove("hidden");
+      callStateStopBtn.classList.add("hidden");
+      logLine("Stopped call-state reporting.");
+    });
+  });
+
   refreshPairedState();
 });
