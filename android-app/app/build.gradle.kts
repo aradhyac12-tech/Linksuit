@@ -17,6 +17,14 @@ android {
 
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.8" }
+
+    // Must match kotlinOptions.jvmTarget below, or compileDebugKotlin fails
+    // with "Inconsistent JVM-target compatibility" (javac defaults to 1.8
+    // otherwise, while compileDebugKotlin targets 17).
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
     kotlinOptions { jvmTarget = "17" }
 }
 
