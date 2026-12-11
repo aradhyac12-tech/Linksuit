@@ -20,6 +20,7 @@ import base64
 import json
 import socket
 import ssl
+import struct
 import sys
 import threading
 import time
@@ -28,6 +29,57 @@ import uuid
 HOST = "0.0.0.0"
 PORT = 52122
 DEVICE_ID = "mock-pc-ci"
+
+# Reused as an opaque test payload for both the screenshot.result and the
+# webcam binary-stream test frame -- a real 1x1 PNG; what matters for these
+# tests is that the exact bytes round-trip, not that it's a "real" JPEG.
+TINY_IMAGE_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+# Set by main() so handle() (and the webcam/mic stream spawner) can reuse
+# the same cert for the binary stream servers -- StreamClient pins against
+# the fingerprint captured from the *pairing* cert, so the stream server
+# must present that same cert or the phone will refuse the connection.
+CERTFILE = None
+KEYFILE = None
+
+STREAM_FRAME_WEBCAM_JPEG = 1
+STREAM_FRAME_MIC_OPUS = 2
+STREAM_FRAME_MIC_PCM = 3
+
+
+def spawn_stream_server(frame_type, payload):
+    """Starts a one-shot binary stream server (docs/PROTOCOL.md's "binary
+    stream channel", see StreamClient.kt): accepts one TLS connection,
+    reads the "TOKEN:<token>\\n" line StreamClient sends, writes one
+    length-prefixed frame ([len:4][type:1][payload]), then closes. Returns
+    the ephemeral port it's listening on, so the caller can hand it to the
+    phone in a webcam.stream.info / audio.mic.stream.info envelope.
+    """
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(certfile=CERTFILE, keyfile=KEYFILE)
+    raw = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    raw.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    raw.bind((HOST, 0))
+    raw.listen(1)
+    port = raw.getsockname()[1]
+
+    def serve():
+        try:
+            client, _ = raw.accept()
+            tls_conn = ctx.wrap_socket(client, server_side=True)
+            sf = tls_conn.makefile("rwb")
+            sf.readline()  # "TOKEN:<token>\n" -- a test double, not checked
+            frame = struct.pack(">I", len(payload) + 1) + bytes([frame_type]) + payload
+            sf.write(frame)
+            sf.flush()
+            time.sleep(1)  # give the client time to read before we close
+        except Exception as e:
+            print(f"MOCKPC stream server error: {e}", flush=True)
+        finally:
+            raw.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    return port
 
 
 def handle(conn):
@@ -185,19 +237,59 @@ def handle(conn):
                 print("MOCKPC SENT stats.snapshot", flush=True)
 
             elif msg["type"] == "screenshot.request":
-                # 1x1 red PNG, base64-encoded -- enough to prove the round trip end to end.
-                tiny_png = (
-                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-                )
                 resp = {
                     "type": "screenshot.result",
                     "id": str(uuid.uuid4()),
                     "ts": int(time.time() * 1000),
-                    "payload": {"ok": True, "data": tiny_png, "width": 1, "height": 1},
+                    "payload": {"ok": True, "data": TINY_IMAGE_B64, "width": 1, "height": 1},
                 }
                 f.write((json.dumps(resp) + "\n").encode("utf-8"))
                 f.flush()
                 print("MOCKPC SENT screenshot.result", flush=True)
+
+            elif msg["type"] == "webcam.start":
+                # Real binary-stream round trip, not just the control-channel
+                # envelope: spawns an actual one-shot TLS stream server (same
+                # cert as the pairing/control connection, so StreamClient's
+                # certificate pinning accepts it) and sends one WEBCAM_JPEG
+                # frame carrying the same known test image bytes used for
+                # the screenshot test, so the CDP driver can assert the
+                # exact bytes arrived.
+                token = str(uuid.uuid4())
+                port = spawn_stream_server(STREAM_FRAME_WEBCAM_JPEG, base64.b64decode(TINY_IMAGE_B64))
+                resp = {
+                    "type": "webcam.stream.info",
+                    "id": str(uuid.uuid4()),
+                    "ts": int(time.time() * 1000),
+                    "payload": {"port": port, "token": token},
+                }
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT webcam.stream.info port={port}", flush=True)
+
+            elif msg["type"] == "webcam.stop":
+                pass  # nothing to clean up server-side in this test double
+
+            elif msg["type"] == "audio.mic.start":
+                # Same real binary-stream round trip as webcam, but a PCM
+                # audio frame: enough to prove LinkSuitePlugin's real
+                # StreamClient + PcmAudioPlayer path actually receives and
+                # feeds a frame, not just that the control envelope parses.
+                token = str(uuid.uuid4())
+                fake_pcm = bytes([0, 1] * 200)  # 400 bytes of fake 16-bit PCM
+                port = spawn_stream_server(STREAM_FRAME_MIC_PCM, fake_pcm)
+                resp = {
+                    "type": "audio.mic.stream.info",
+                    "id": str(uuid.uuid4()),
+                    "ts": int(time.time() * 1000),
+                    "payload": {"port": port, "token": token, "sampleRate": 16000, "channels": 1, "codec": "pcm16"},
+                }
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT audio.mic.stream.info port={port}", flush=True)
+
+            elif msg["type"] == "audio.mic.stop":
+                pass  # nothing to clean up server-side in this test double
     except Exception as e:
         print(f"MOCKPC connection error: {e}", flush=True)
     finally:
@@ -205,8 +297,11 @@ def handle(conn):
 
 
 def main():
+    global CERTFILE, KEYFILE
     certfile = sys.argv[1]
     keyfile = sys.argv[2]
+    CERTFILE = certfile
+    KEYFILE = keyfile
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(certfile=certfile, keyfile=keyfile)
 

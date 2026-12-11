@@ -213,6 +213,89 @@ def main():
         sys.exit(1)
     print("PC STATS REQUEST CONFIRMED", flush=True)
 
+    # 10. Webcam: real binary-stream round trip against the mock's one-shot
+    # TLS stream server. This isn't limited by emulator camera hardware --
+    # unlike the native app's own camera, this streams the PC's webcam to
+    # the phone, so the phone side only ever needs to receive bytes and
+    # render them, which the emulator can do same as a real device.
+    eval_js("Capacitor.Plugins.LinkSuite.requestWebcamStream()", await_promise=True)
+    expected_image_src = "data:image/jpeg;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    webcam_src = ""
+    for _ in range(10):
+        time.sleep(1)
+        poll = eval_js(
+            "(function(){var el=document.getElementById('webcamImage');"
+            "return el ? el.src : '';})()"
+        )
+        webcam_src = poll.get("result", {}).get("result", {}).get("value", "")
+        if webcam_src == expected_image_src:
+            break
+    print("webcamImage src:", json.dumps(webcam_src[:60] + "..." if webcam_src else webcam_src), flush=True)
+    if webcam_src != expected_image_src:
+        print(f"FAILED: webcam frame did not arrive with expected bytes (got {webcam_src[:80]!r})", flush=True)
+        sys.exit(1)
+    print("WEBCAM STREAM ROUND TRIP (PC -> phone, real binary stream channel) CONFIRMED", flush=True)
+    eval_js("Capacitor.Plugins.LinkSuite.stopWebcamStream()", await_promise=True)
+
+    # 11. Mic: same real binary-stream round trip, PCM frame this time.
+    # Like webcam, this is the PC's microphone streamed to the phone's
+    # speaker -- the phone needs no microphone hardware of its own here,
+    # only AudioTrack playback, which the emulator supports.
+    eval_js("Capacitor.Plugins.LinkSuite.requestMicStream()", await_promise=True)
+    mic_status_text = ""
+    for _ in range(10):
+        time.sleep(1)
+        poll = eval_js(
+            "(function(){var el=document.getElementById('micStatus');"
+            "return el ? el.textContent : '';})()"
+        )
+        mic_status_text = poll.get("result", {}).get("result", {}).get("value", "")
+        if "received" in mic_status_text:
+            break
+    print("micStatus text:", json.dumps(mic_status_text), flush=True)
+    if "received" not in mic_status_text:
+        print(f"FAILED: no mic frame confirmation in UI (got {mic_status_text!r})", flush=True)
+        sys.exit(1)
+    print("MIC STREAM ROUND TRIP (PC -> phone, real binary stream channel) CONFIRMED", flush=True)
+    eval_js("Capacitor.Plugins.LinkSuite.stopMicStream()", await_promise=True)
+
+    # 12. Call-aware auto-mute: pre-grant READ_PHONE_STATE via adb (a real
+    # user taps through Android's permission dialog, which this harness
+    # can't drive any more than it could the file picker -- same documented
+    # trade-off as debugSendTestFile), start reporting, then use the
+    # emulator console's `gsm call`/`gsm cancel` to simulate a real incoming
+    # call and confirm CallStateReporter actually reports it to the PC.
+    adb("shell", "pm", "grant", "com.linksuite.companionshell", "android.permission.READ_PHONE_STATE")
+    call_state_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.startCallStateReporting().then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    print("CALL STATE REPORTING START:", json.dumps(call_state_resp), flush=True)
+    call_state_value = call_state_resp.get("result", {}).get("result", {}).get("value", "")
+    if '"granted":true' not in call_state_value.replace(" ", ""):
+        print(f"FAILED: READ_PHONE_STATE was not granted: {call_state_value!r}", flush=True)
+        sys.exit(1)
+
+    adb("emu", "gsm", "call", "5551234567")
+    ringing_seen = False
+    for _ in range(10):
+        time.sleep(1)
+        try:
+            with open("ci/mockpc.log", "r", errors="replace") as fh:
+                contents = fh.read()
+            if "'state': 'ringing'" in contents or '"state": "ringing"' in contents:
+                ringing_seen = True
+                break
+        except FileNotFoundError:
+            pass
+    adb("emu", "gsm", "cancel", "5551234567")
+    print("CALL STATE 'ringing' observed in mockpc.log:", ringing_seen, flush=True)
+    if not ringing_seen:
+        print("FAILED: call.state 'ringing' was never reported to the mock PC", flush=True)
+        sys.exit(1)
+    print("CALL-AWARE AUTO-MUTE (real simulated call -> call.state report) CONFIRMED", flush=True)
+    eval_js("Capacitor.Plugins.LinkSuite.stopCallStateReporting()", await_promise=True)
+
 
 if __name__ == "__main__":
     main()

@@ -546,15 +546,32 @@ class LinkSuitePlugin : Plugin() {
             val player = OpusAudioPlayer(sampleRate, channels, preSkip).also { it.start() }
             opusPlayer = player
             micStreamClient = StreamClient(peer.host, port, token, peer.certFingerprint) { type, data ->
-                if (type == StreamFrameType.MIC_OPUS) player.feed(data)
+                if (type == StreamFrameType.MIC_OPUS) {
+                    player.feed(data)
+                    notifyMicFrameReceived(data.size)
+                }
             }.also { it.start() }
         } else {
             val player = PcmAudioPlayer(sampleRate, channels).also { it.start() }
             pcmPlayer = player
             micStreamClient = StreamClient(peer.host, port, token, peer.certFingerprint) { type, data ->
-                if (type == StreamFrameType.MIC_PCM) player.feed(data)
+                if (type == StreamFrameType.MIC_PCM) {
+                    player.feed(data)
+                    notifyMicFrameReceived(data.size)
+                }
             }.also { it.start() }
         }
+    }
+
+    // Fired alongside feeding each frame to the audio player (which has no
+    // observable return value of its own) purely so a test harness -- or a
+    // future "connected" indicator in the UI -- has something to listen
+    // for confirming frames are actually arriving. Does not change what
+    // the audio player does with the data.
+    private fun notifyMicFrameReceived(bytes: Int) {
+        val data = JSObject()
+        data.put("bytes", bytes)
+        notifyListeners("micFrameReceived", data)
     }
 
     // ---- Call-aware auto-mute (ports CallStateReporter.kt) ----

@@ -201,6 +201,9 @@ document.addEventListener("DOMContentLoaded", function () {
       logLine("Stopped PC microphone stream.");
     });
   });
+  LinkSuite.addListener("micFrameReceived", function (data) {
+    micStatus.textContent = "Listening (received " + data.bytes + "-byte frame)";
+  });
 
   // ---- Call-aware auto-mute ----
   var callStateBtn = document.getElementById("callStateBtn");
