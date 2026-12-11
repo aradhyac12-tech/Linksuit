@@ -25,7 +25,7 @@ def find_devtools_socket():
     out = adb("shell", "cat", "/proc/net/unix")
     for line in out.splitlines():
         if "webview_devtools_remote" in line and "@" in line:
-            return line.split("@", 1)[1].strip().split()[0] if False else line.strip().split()[-1].lstrip("@")
+            return line.strip().split()[-1].lstrip("@")
     raise RuntimeError("No webview_devtools_remote socket found -- is WebView debugging enabled?")
 
 
@@ -50,7 +50,13 @@ def main():
     ws_url = page["webSocketDebuggerUrl"]
     print(f"Connecting to {ws_url}", flush=True)
 
-    ws = websocket.create_connection(ws_url, timeout=15)
+    # Recent WebView/Chrome builds reject a CDP websocket handshake whose
+    # Origin header doesn't match an allow-listed value (403 Forbidden:
+    # "Rejected an incoming WebSocket connection from the http://127.0.0.1:9333
+    # origin"). We aren't a browser page making this request, so we just
+    # don't send an Origin header at all -- suppress_origin=True drops it,
+    # which the devtools endpoint accepts.
+    ws = websocket.create_connection(ws_url, timeout=15, suppress_origin=True)
     msg_id = [0]
 
     def eval_js(expr, await_promise=False):
