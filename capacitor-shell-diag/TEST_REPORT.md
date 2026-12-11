@@ -89,6 +89,85 @@ build.
 - **Diagnostics screen (LaunchActivity) launched afterward** — ✅ still
   works, displayed in 670ms.
 
+## Round 3 — real pairing/clipboard/file/screenshot functionality, end to end
+
+This round tested the newly-added native plugin code for real, against a
+real mock PC service, on a real emulator — not just "it compiles" or
+"the app still launches."
+
+### Infrastructure built for this
+- `ci/mock_pc_service.py`: a real Python TLS server (self-signed cert
+  generated fresh each run via `openssl`) that speaks the actual LinkSuite
+  pairing + envelope protocol: accepts any pairing code, responds
+  `pair.accept`, and on the persistent peer connection proactively sends
+  a `clipboard.push` (`hello-from-mock-pc`) and answers `screenshot.request`
+  with a real `screenshot.result` envelope.
+- `ci/cdp_drive_pairing.py`: drives the actual running app via Chrome
+  DevTools Protocol — discovers the WebView's devtools socket, connects
+  to it, and calls `Capacitor.Plugins.LinkSuite.pair/connect/pushClipboard
+  /requestScreenshot` directly inside the real running WebView (not
+  simulated taps — an earlier attempt at `uiautomator` UI-dump-based
+  automation came back empty for WebView content, so this was the only
+  way to drive a real E2E test against this specific UI).
+
+### Failures hit and fixed along the way (left in, not glossed over)
+Three real, successive failures were found and fixed before this passed,
+each confirmed from an actual CI log, not guessed at:
+1. **CI path bug**: `../ci/pair-screen-initial.png` pointed outside the
+   checkout entirely, because the emulator-runner step's working directory
+   was already `capacitor-shell-diag`. Fixed to `ci/...`.
+2. **CDP handshake rejected (403)**: this Chrome/WebView build rejects an
+   incoming devtools websocket connection whose `Origin` header isn't
+   allow-listed. Fixed by connecting with `suppress_origin=True`.
+3. **Clipboard couldn't be seeded from web JS**: `navigator.clipboard
+   .writeText()` resolved without error but never reached Android's
+   `ClipboardManager` (no permission UI in a headless run — confirmed by
+   `pushClipboard()` itself reporting `{"status":"empty"}`), and
+   `document.execCommand('copy')` needs a real user gesture a scripted
+   call can't produce (confirmed `"execCommand-copy-failed"`). Added
+   `LinkSuitePlugin.debugSetClipboard()`, a test-only method that calls
+   the same `ClipboardManager.setPrimaryClip()` a real external copy
+   action would — `pushClipboard()`'s own read-and-send path is still
+   exercised for real; only how the clipboard gets populated is a stand-in
+   for "the user copied something in another app."
+4. **Stale committed web assets**: the committed `android/app/src/main
+   /assets/public/*` had never actually been regenerated from `www/`
+   since the pairing+clipboard UI was written (this project's own CI
+   builds straight from whatever is committed there, deliberately, so it
+   matches how the user's own pipeline builds). Every earlier "pairing"
+   test run was driving the real plugin against the old placeholder page,
+   which has none of the new UI elements — explaining both the null-
+   pointer DOM error in the first attempt and the "element not found" in
+   a later one. Fixed by running and committing `npx cap sync android`,
+   and a CI guard was added (both workflows) that re-runs `cap sync` and
+   fails the build if committed assets disagree with `www/`, so this
+   exact class of drift can't silently recur.
+
+### Final passing run — `48882394568`
+All steps green, including:
+- `PAIR RESULT: {"status":"paired","deviceId":"mock-pc-ci"}`
+- `CONNECT RESULT: {"status":"connecting"}`
+- `PUSH RESULT: {"status":"sent","text":"hello-from-ci-test"}`
+- `CLIPBOARD ROUND TRIP (PC -> phone) CONFIRMED IN UI` — the mock PC's
+  proactive `clipboard.push` reply was received by the real plugin and
+  rendered into the real DOM (`#lastReceivedText`).
+- `SCREENSHOT RESULT: {"ok":true,"data":"...","width":1,"height":1}` and
+  `SCREENSHOT ROUND TRIP (PC -> phone) CONFIRMED`.
+- Full logcat scanned for `FATAL`/`has died` — zero matches.
+
+### Tests executed vs. not executed for this round
+| Test | Status |
+|---|---|
+| Pairing handshake against a real (mock) TLS peer | ✅ Executed — passed |
+| Persistent peer connect | ✅ Executed — passed |
+| Clipboard push (phone → PC) | ✅ Executed — passed (real `ClipboardManager` read, real envelope sent) |
+| Clipboard receive (PC → phone), rendered in real UI | ✅ Executed — passed |
+| Screenshot request/result round trip | ✅ Executed — passed |
+| File sharing (`pickAndSendFile`, incoming `file.offer`/`file.chunk`) | ❌ Not executed — needs a real file-picker UI interaction (`ACTION_GET_CONTENT`), which this CDP-based driver can't trigger (that's a native Android intent, not WebView JS); code was written and compiles as part of the same debug APK that passed this run, but the actual chunked transfer has not been exercised end to end |
+| Pairing/clipboard/screenshot against the user's own real Windows service (not the mock) | ❌ Not executed — no access to the user's PC from this environment; the mock speaks the identical protocol the real service implements (`Core/Envelope.cs`, `Plugins/ClipboardPlugin.cs`), but this is not a substitute for testing against the real service |
+| Physical Android device | ❌ Not executed — emulator only, as with all prior rounds |
+| Webcam/mic streaming, call-aware muting, meeting link, connection stats | ❌ Not started — not yet ported into this Capacitor shell |
+
 ## What was directly inspected from the user's own actual crashing build
 (not reproduced from source — the literal file they uploaded):
 - `android-apk-verification.txt` from their pipeline: signature valid,

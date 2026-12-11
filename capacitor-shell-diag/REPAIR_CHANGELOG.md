@@ -85,3 +85,58 @@ CI-only keystore (`android/app/keystore/ci-release.keystore`) so
 emulator in this project's own CI. This has no effect on the user's own
 pipeline, which signs its release output with its own `duospace-release`
 key regardless of what signing config this project declares.
+
+## Round 3 — real native functionality added (pairing, clipboard, files, screenshot)
+
+Per the follow-up request to build real PC-companion functionality into
+this shell (not just a fixed-but-empty placeholder), added Capacitor
+plugin code ported from the proven native Kotlin LinkSuite app's
+transport layer, and wired a real UI for it in `www/`.
+
+### `android/app/src/main/java/com/linksuite/app/transport/` (new)
+`PairingClient.kt`, `PeerClient.kt`, `PairingStore.kt` — copied verbatim
+(package renamed to `com.linksuite.app.transport`) from the native app's
+own transport layer: TOFU (trust-on-first-use) TLS pairing handshake,
+certificate-pinned persistent peer session, and SharedPreferences-backed
+paired-device storage. Not reinvented — this is the exact protocol the
+Windows service already speaks.
+
+### `android/app/src/main/java/com/linksuite/app/plugin/LinkSuitePlugin.kt` (new)
+A Capacitor plugin (`@CapacitorPlugin(name = "LinkSuite")`) exposing:
+`pair`, `getPairedPeer`, `forget`, `connect`, `disconnect`,
+`pushClipboard`, `readClipboard` — PC pairing and bidirectional
+clipboard sync; `pickAndSendFile`, plus internal handling of
+`file.offer`/`file.ack`/`file.chunk` — outbound and inbound file
+transfer, saved to `Download/LinkSuite/` via `MediaStore` (no broad
+storage permission needed); `requestScreenshot`, `saveScreenshot` — PC
+screenshot request/result and saving the result locally. All use the
+same envelope protocol and message types the Windows service's
+`Plugins/ClipboardPlugin.cs` and the native app's `IncomingFileReceiver.kt`
+/ `FilesActivity.kt` / `ScreenshotActivity.kt` already implement.
+
+Also added `debugSetClipboard(text)` — a test-only method (not called
+anywhere in `www/`) that lets automated CI seed the Android system
+clipboard directly, since neither of the web-side approaches that were
+tried first (`navigator.clipboard.writeText`, `execCommand('copy')`)
+reliably works from a scripted WebView call. See `TEST_REPORT.md`.
+
+### `android/app/src/main/java/com/linksuite/app/MainActivity.java`
+Registers `LinkSuitePlugin` manually in `onCreate()` (required since it's
+a local plugin, not an npm package Capacitor can auto-discover).
+
+### `android/build.gradle`, `android/app/build.gradle`
+Added Kotlin support (`kotlin-android` plugin, `kotlin_version = '1.9.22'`,
+`kotlin-stdlib`, `kotlinx-coroutines-android:1.7.3`) — the project was
+previously Java-only; the ported transport code and plugin are Kotlin.
+
+### `www/index.html`, `www/app.js`, `www/app.css`
+Replaced the placeholder page with a real UI: pair form, paired/connected
+status panels, clipboard push button and last-received display, a
+"Send file to PC" button with a received-files list, and a "Take PC
+screenshot" button that displays the result and can save it to Downloads.
+
+### Not yet started
+Webcam/mic streaming and call-aware audio muting, meeting-link opening,
+and connection stats were part of the native app's original feature set
+but have not been ported into this Capacitor shell yet — see
+`TEST_REPORT.md` for current scope and what's still open.
