@@ -1,0 +1,74 @@
+name: Debug Capacitor shell crash
+
+on:
+  push:
+    paths:
+      - "capacitor-shell/**"
+      - ".github/workflows/debug-capacitor-shell.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
+
+      - name: Install npm deps
+        working-directory: capacitor-shell
+        run: npm install --no-audit --no-fund
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK
+        working-directory: capacitor-shell/android
+        run: gradle assembleDebug --no-daemon
+
+      # KVM is available on GitHub-hosted Linux runners, so a real x86_64
+      # emulator can boot here. We install the APK, launch it, wait a few
+      # seconds for it to crash (or not), then dump logcat so we get the
+      # actual exception instead of guessing blind.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run emulator, install app, capture crash logcat
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            adb logcat -c
+            adb install -r capacitor-shell/android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -n com.linksuite.companionshell/com.linksuite.app.MainActivity
+            sleep 8
+            adb logcat -d > capacitor-shell-logcat.txt
+            echo "----- Crash-relevant lines -----"
+            grep -iE "FATAL|AndroidRuntime|linksuite" capacitor-shell-logcat.txt | tail -200 || true
+
+      - name: Upload full logcat
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capacitor-shell-logcat
+          path: capacitor-shell-logcat.txt

@@ -1,0 +1,6 @@
+{
+  "appId": "com.linksuite.companionshell",
+  "appName": "LinkSuite Companion",
+  "webDir": "www",
+  "bundledWebRuntime": false
+}
