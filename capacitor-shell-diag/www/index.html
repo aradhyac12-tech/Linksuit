@@ -11,11 +11,17 @@
   <h1>LinkSuite Companion</h1>
 
   <section id="pairForm">
-    <p class="hint">Enter the host/port and pairing code shown by the LinkSuite Windows service.</p>
-    <label>PC address<input id="host" type="text" placeholder="192.168.1.20" autocapitalize="off" autocorrect="off" /></label>
-    <label>Port<input id="port" type="number" value="52122" /></label>
-    <label>Pairing code<input id="code" type="text" placeholder="123456" autocapitalize="off" autocorrect="off" /></label>
-    <button id="pairBtn">Pair with PC</button>
+    <p class="hint">On the PC, open the LinkSuite tray icon and choose "Pair new device" to show its QR code.</p>
+    <button id="scanQrBtn">Scan PC's QR code</button>
+    <p class="hint scan-note">Scanning reads the PC's address and pairing code automatically, then connects right away - no typing or extra buttons.</p>
+
+    <details id="manualPairDetails">
+      <summary>Enter the code manually instead</summary>
+      <label>PC address<input id="host" type="text" placeholder="192.168.1.20" autocapitalize="off" autocorrect="off" /></label>
+      <label>Port<input id="port" type="number" value="52122" /></label>
+      <label>Pairing code<input id="code" type="text" placeholder="123456" autocapitalize="off" autocorrect="off" /></label>
+      <button id="pairBtn">Pair with PC</button>
+    </details>
   </section>
 
   <section id="pairedPanel" class="hidden">

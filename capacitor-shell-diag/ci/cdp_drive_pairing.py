@@ -296,6 +296,38 @@ def main():
     print("CALL-AWARE AUTO-MUTE (real simulated call -> call.state report) CONFIRMED", flush=True)
     eval_js("Capacitor.Plugins.LinkSuite.stopCallStateReporting()", await_promise=True)
 
+    # 14. Scan-to-pair: forget the existing pairing, then feed
+    # debugScanResult() the exact JSON payload PairingQrForm.cs puts in the
+    # PC tray's QR code (see windows-service/.../PairingQrForm.cs). This
+    # can't drive the camera/CaptureActivity itself in headless CI (no real
+    # QR code to point a camera at -- same constraint as the file-picker and
+    # clipboard workarounds above), but it proves parsing that exact payload
+    # shape, then pairing AND connecting with no further call, genuinely
+    # works end-to-end against the real plugin.
+    eval_js("Capacitor.Plugins.LinkSuite.disconnect().then(r => JSON.stringify(r))", await_promise=True)
+    eval_js("Capacitor.Plugins.LinkSuite.forget().then(r => JSON.stringify(r))", await_promise=True)
+    scan_payload = json.dumps({"host": "10.0.2.2", "port": 52122, "code": "000000"})
+    scan_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.debugScanResult({raw:" + json.dumps(scan_payload) + "})"
+        ".then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    print("SCAN-AND-PAIR RESULT:", json.dumps(scan_resp), flush=True)
+    scan_value = scan_resp.get("result", {}).get("result", {}).get("value", "")
+    if '"status":"paired-and-connected"' not in scan_value.replace(" ", ""):
+        print(f"FAILED: scan-and-pair did not auto-connect: {scan_value!r}", flush=True)
+        sys.exit(1)
+
+    peer_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.getPairedPeer().then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    peer_value = peer_resp.get("result", {}).get("result", {}).get("value", "")
+    if '"host":"10.0.2.2"' not in peer_value.replace(" ", ""):
+        print(f"FAILED: scanned host was not what got paired/stored: {peer_value!r}", flush=True)
+        sys.exit(1)
+    print("SCAN-TO-PAIR-AND-CONNECT (no manual IP entry, no separate Connect step) CONFIRMED", flush=True)
+
 
 if __name__ == "__main__":
     main()

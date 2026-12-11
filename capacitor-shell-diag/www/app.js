@@ -80,6 +80,27 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
+  // Scan the PC tray's QR code (host/port/code) instead of typing the PC's
+  // IP by hand. A successful scan pairs AND connects in one step - see
+  // LinkSuitePlugin.scanQrAndPair/completeScanAndPair - so there is nothing
+  // left to click afterward.
+  document.getElementById("scanQrBtn").addEventListener("click", function () {
+    logLine("Scanning for PC's QR code...");
+    LinkSuite.scanQrAndPair().then(function (res) {
+      if (res.status === "paired-and-connected") {
+        logLine("Paired with " + res.deviceId + " at " + res.host + ":" + res.port + " - connected.");
+        refreshPairedState();
+        connectedPanel.classList.remove("hidden");
+      } else if (res.status === "rejected") {
+        logLine("Pairing rejected: " + res.reason);
+      } else if (res.status === "timeout") {
+        logLine("Pairing timed out - approve it on the PC within the time window.");
+      }
+    }).catch(function (err) {
+      logLine("Scan failed: " + (err.message || err));
+    });
+  });
+
   document.getElementById("forgetBtn").addEventListener("click", function () {
     LinkSuite.forget().then(function () {
       connectedPanel.classList.add("hidden");

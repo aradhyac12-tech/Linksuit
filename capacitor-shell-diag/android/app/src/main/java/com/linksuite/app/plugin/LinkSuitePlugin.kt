@@ -94,36 +94,118 @@ class LinkSuitePlugin : Plugin() {
             call.reject("host and code are required")
             return
         }
+        scope.launch { call.resolve(performPair(host, port, code)) }
+    }
 
-        scope.launch {
-            val result = PairingClient().pair(host, port, code)
-            when (result) {
-                is PairingResult.Success -> {
-                    PairingStore(context).savePeer(
-                        PairedPeer(
-                            deviceId = result.deviceId,
-                            host = host,
-                            port = port,
-                            certFingerprint = result.certFingerprint
-                        )
+    // Shared by pair() (manual entry) and the QR-scan flow below, so both
+    // paths go through the exact same PairingClient handshake and
+    // PairingStore write - scanning is only a different way of supplying
+    // host/port/code, never a separate trust path.
+    private suspend fun performPair(host: String, port: Int, code: String): JSObject {
+        val result = PairingClient().pair(host, port, code)
+        val ret = JSObject()
+        when (result) {
+            is PairingResult.Success -> {
+                PairingStore(context).savePeer(
+                    PairedPeer(
+                        deviceId = result.deviceId,
+                        host = host,
+                        port = port,
+                        certFingerprint = result.certFingerprint
                     )
-                    val ret = JSObject()
-                    ret.put("status", "paired")
-                    ret.put("deviceId", result.deviceId)
-                    call.resolve(ret)
-                }
-                is PairingResult.Rejected -> {
-                    val ret = JSObject()
-                    ret.put("status", "rejected")
-                    ret.put("reason", result.reason)
-                    call.resolve(ret)
-                }
-                is PairingResult.Timeout -> {
-                    val ret = JSObject()
-                    ret.put("status", "timeout")
-                    call.resolve(ret)
-                }
+                )
+                ret.put("status", "paired")
+                ret.put("deviceId", result.deviceId)
             }
+            is PairingResult.Rejected -> {
+                ret.put("status", "rejected")
+                ret.put("reason", result.reason)
+            }
+            is PairingResult.Timeout -> {
+                ret.put("status", "timeout")
+            }
+        }
+        return ret
+    }
+
+    // Scans the PC tray's pairing QR (TrayIconHost.ShowPairingCode / PairingQrForm,
+    // payload {"host","port","code"} - identical to what the native Android app's
+    // PairingActivity parses from the same QR) so the user never types the PC's
+    // IP, then immediately pairs and connects with no further button press.
+    // Keeping the manual host/port/code fields as a fallback is unaffected;
+    // this just gives the scan flow the same end-to-end automatic behavior.
+    @PluginMethod
+    fun scanQrAndPair(call: PluginCall) {
+        val integrator = com.google.zxing.integration.android.IntentIntegrator(activity)
+        integrator.setCaptureActivity(com.journeyapps.barcodescanner.CaptureActivity::class.java)
+        integrator.setOrientationLocked(false)
+        integrator.setBeepEnabled(false)
+        integrator.setPrompt("Scan the QR code shown by LinkSuite on your PC")
+        startActivityForResult(call, integrator.createScanIntent(), "onQrScanned")
+    }
+
+    @ActivityCallback
+    private fun onQrScanned(call: PluginCall?, result: androidx.activity.result.ActivityResult) {
+        if (call == null) return
+        val scanResult = com.google.zxing.integration.android.IntentIntegrator.parseActivityResult(
+            result.resultCode, result.data
+        )
+        val raw = scanResult.contents
+        if (raw == null) {
+            call.reject("Scan cancelled")
+            return
+        }
+        completeScanAndPair(call, raw)
+    }
+
+    // Test-only helper: feeds a QR payload string straight into the same
+    // parse-pair-connect path onQrScanned() uses, bypassing the camera/
+    // CaptureActivity itself. A scripted CI test has no way to point a real
+    // camera at a real QR code (same constraint documented on
+    // debugSetClipboard/debugSendTestFile above) - this proves the scanned-
+    // payload handling and the auto-connect chain genuinely work, without
+    // claiming the camera capture step itself was exercised. Not called
+    // anywhere in www/.
+    @PluginMethod
+    fun debugScanResult(call: PluginCall) {
+        val raw = call.getString("raw")
+        if (raw.isNullOrBlank()) {
+            call.reject("raw is required")
+            return
+        }
+        completeScanAndPair(call, raw)
+    }
+
+    // Parses the {"host","port","code"} QR payload, pairs, and - unlike the
+    // manual pair() method, which leaves connecting as a separate step -
+    // immediately connects too, so scanning the code is the only action the
+    // user takes.
+    private fun completeScanAndPair(call: PluginCall, raw: String) {
+        val host: String
+        val port: Int
+        val code: String
+        try {
+            val json = JSONObject(raw)
+            host = json.getString("host")
+            port = json.optInt("port", 52122)
+            code = json.getString("code")
+        } catch (e: Exception) {
+            call.reject("Unrecognized QR code")
+            return
+        }
+        scope.launch {
+            val pairRet = performPair(host, port, code)
+            if (pairRet.getString("status") != "paired") {
+                call.resolve(pairRet)
+                return@launch
+            }
+            beginConnect()
+            val ret = JSObject()
+            ret.put("status", "paired-and-connected")
+            ret.put("deviceId", pairRet.getString("deviceId"))
+            ret.put("host", host)
+            ret.put("port", port)
+            call.resolve(ret)
         }
     }
 
@@ -152,11 +234,22 @@ class LinkSuitePlugin : Plugin() {
 
     @PluginMethod
     fun connect(call: PluginCall) {
-        val peer = PairingStore(context).getPairedPeer()
-        if (peer == null) {
+        if (!beginConnect()) {
             call.reject("Not paired yet")
             return
         }
+        val ret = JSObject()
+        ret.put("status", "connecting")
+        call.resolve(ret)
+    }
+
+    // Shared by connect() (manual button) and completeScanAndPair() (automatic,
+    // right after a successful scan) so both set up the exact same message
+    // handlers on the exact same PeerClient. Returns false only if nothing is
+    // paired yet, which can't happen right after completeScanAndPair just
+    // paired successfully.
+    private fun beginConnect(): Boolean {
+        val peer = PairingStore(context).getPairedPeer() ?: return false
         val client = PeerClient(context)
         client.onMessage("clipboard") { envelope ->
             if (envelope.getString("type") == "clipboard.push") {
@@ -175,9 +268,7 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("stats") { envelope -> handleStatsEnvelope(envelope) }
         client.connect()
         peerClient = client
-        val ret = JSObject()
-        ret.put("status", "connecting")
-        call.resolve(ret)
+        return true
     }
 
     @PluginMethod
