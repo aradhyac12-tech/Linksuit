@@ -153,13 +153,17 @@ def handle(conn):
 
         received_chunks = {}
 
-        while True:
-            line = f.readline()
-            if not line:
-                break
-            msg = json.loads(line.decode("utf-8"))
-            print(f"MOCKPC RECEIVED {msg['type']} payload={msg.get('payload')}", flush=True)
-
+        # Dispatches one message on the persistent channel. Pulled out into
+        # its own function so the connection's very first message (which the
+        # code above already consumed from the socket just to check whether
+        # it was "pair.request") still gets processed here too, instead of
+        # being silently dropped -- a real bug this mock had until a CI run
+        # exercised a request/response command (terminal.exec) as the first
+        # thing sent right after connect(), with no clipboard/stats call
+        # ahead of it to "absorb" the dropped message. Every earlier test
+        # happened to send something else first, which is why this went
+        # unnoticed.
+        def dispatch(msg):
             if msg["type"] == "file.ack":
                 with file_lock:
                     if msg.get("id") == pending_file_ack.get("id") and msg.get("payload", {}).get("accepted"):
@@ -308,6 +312,19 @@ def handle(conn):
 
             elif msg["type"] == "audio.mic.stop":
                 pass  # nothing to clean up server-side in this test double
+
+        # Process the message already read above (before we knew it wasn't
+        # pair.request), then keep dispatching every subsequent line.
+        print(f"MOCKPC RECEIVED {msg['type']} payload={msg.get('payload')}", flush=True)
+        dispatch(msg)
+
+        while True:
+            line = f.readline()
+            if not line:
+                break
+            msg = json.loads(line.decode("utf-8"))
+            print(f"MOCKPC RECEIVED {msg['type']} payload={msg.get('payload')}", flush=True)
+            dispatch(msg)
     except Exception as e:
         print(f"MOCKPC connection error: {e}", flush=True)
     finally:
