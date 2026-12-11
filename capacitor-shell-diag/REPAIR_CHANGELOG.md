@@ -62,3 +62,26 @@ these rules, causing a different silent crash. Fixed defensively.
   service blocks Android startup; this is a packaging defect, not an
   architectural one, and no Samsung/One-UI-specific workaround was needed
   or added.
+
+## Round 2 — `android/app/src/main/AndroidManifest.xml` (the release crash)
+**Before:** `android:name=".App"`, `".MainActivity"`, `".LaunchActivity"`
+(relative names).
+**After:** `android:name="com.linksuite.app.App"`, `"com.linksuite.app.MainActivity"`,
+`"com.linksuite.app.LaunchActivity"` (fully qualified).
+**Why:** the user's build pipeline rewrites the manifest's `package`
+attribute to the applicationId when it stages the project, which is what
+relative component names resolve against — not the Gradle `namespace`.
+That turned every component into a reference to a class that doesn't
+exist (`com.linksuite.companionshell.App` instead of the real
+`com.linksuite.app.App`), causing `ClassNotFoundException` on the very
+first object the app tries to create. Confirmed directly by decompiling
+the manifest and disassembling classes.dex from the user's own actual
+release APK. See `ROOT_CAUSE_REPORT.md` for the full evidence.
+
+## Round 2 — `android/app/build.gradle` (CI verification only)
+Added a `ciRelease` signing config pointing at a newly generated,
+CI-only keystore (`android/app/keystore/ci-release.keystore`) so
+`assembleRelease` can be built, installed and launch-tested on an
+emulator in this project's own CI. This has no effect on the user's own
+pipeline, which signs its release output with its own `duospace-release`
+key regardless of what signing config this project declares.

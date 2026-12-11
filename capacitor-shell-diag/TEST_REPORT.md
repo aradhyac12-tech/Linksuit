@@ -69,3 +69,35 @@ same project, same build steps, now launches and renders without crashing.
 The one thing that cannot be verified from here is the user's own hosted
 build pipeline's output and the physical device — both are called out above
 rather than assumed.
+
+## Round 2 — release-build verification (run `48872715852`)
+This round specifically tested the RELEASE variant and the class-name
+fix, since the user's crash this time came from their own real release
+build.
+- **Build both debug and release APKs** — ✅ passed.
+- **Confirm web assets inside both APKs** — ✅ passed (confirms round 1's
+  fix still holds).
+- **Confirm every manifest-referenced class actually exists in classes.dex**
+  — ✅ passed (`com.linksuite.app.App`, `.MainActivity`, `.LaunchActivity`
+  all found; this check is written to fail the build loudly if that ever
+  regresses).
+- **Install the RELEASE apk (CI-signed) on a real API-34 emulator, launch
+  it via its real launcher intent** — ✅ passed:
+  `ActivityTaskManager: Displayed .../MainActivity ... +1s636ms`.
+- **Full logcat scanned for `FATAL EXCEPTION`, `AndroidRuntime: FATAL`,
+  `has died`** — zero matches.
+- **Diagnostics screen (LaunchActivity) launched afterward** — ✅ still
+  works, displayed in 670ms.
+
+## What was directly inspected from the user's own actual crashing build
+(not reproduced from source — the literal file they uploaded):
+- `android-apk-verification.txt` from their pipeline: signature valid,
+  assets bundled, both plugin classes present in dex — their own tooling's
+  checks all passed, which is exactly why this defect needed a human
+  (not their pipeline's gate) to catch: nothing in "does the APK look
+  structurally sane" catches "does this specific class exist under this
+  specific name."
+- Decoded `AndroidManifest.xml` from inside their actual `app-release.apk`.
+- Disassembled `classes.dex` from inside that same APK.
+Both of the above were used as primary evidence in `ROOT_CAUSE_REPORT.md`,
+not just the locally-rebuilt verification copy.

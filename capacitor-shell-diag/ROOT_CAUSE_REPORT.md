@@ -90,17 +90,85 @@ fixed this — and the self-test above, captured from the v10 diagnostic
 build itself, confirms the assets were still missing after those changes.
 
 ## Multiple independent defects?
-Yes, two, both now fixed:
-1. **The crash itself** — missing web assets, as above (critical).
-2. **No ProGuard keep rules** (`android/app/proguard-rules.pro` was the
-   stock empty template) — not the cause of this particular crash (this
-   build is unminified), but a real latent defect: if any build pipeline
-   enables R8 minification for a release build, Capacitor's
+Yes, three, all now fixed:
+1. **Missing web assets** (critical, fixed above) — the crash on the first
+   round of testing.
+2. **Relative manifest class names resolving to the wrong package on a
+   release build** (critical, found on the *second* round — see below).
+3. **No ProGuard keep rules** (`android/app/proguard-rules.pro` was the
+   stock empty template) — not the cause of either crash actually
+   observed (neither build was minified), but a real latent defect: if
+   any build pipeline enables R8 minification, Capacitor's
    reflection-based plugin loading (via `capacitor.plugins.json`) would
-   get stripped and cause a different, equally silent crash. Keep rules
-   for `com.getcapacitor.**`, `@CapacitorPlugin`-annotated classes,
+   get stripped and cause a third, equally silent crash. Keep rules for
+   `com.getcapacitor.**`, `@CapacitorPlugin`-annotated classes,
    `com.capacitorjs.**`, `org.apache.cordova.**` and the app's own package
-   are now in place as a defensive fix for that separate scenario.
+   are in place as a defensive fix for that scenario.
 
 No Windows-service dependency, no Samsung/One-UI-specific incompatibility,
 and no WebView-provider issue was found anywhere in the evidence gathered.
+
+## Second defect, found after the first fix: relative manifest class names
+
+After defect #1 was fixed and verified, the user re-ran their own build
+pipeline and the app still crashed — but differently: it now installed
+and *opened* (no more "App not installed"), then closed immediately with
+"this app has a bug." This is a release build, signed with the user's own
+real release key (`duospace-release`).
+
+### Exact failing file
+`android/app/src/main/AndroidManifest.xml`, as built by the user's
+pipeline specifically (not as it reads on disk — see mechanism below).
+
+### Exact failing mechanism
+The manifest declared the Application class and both activities with
+**relative** names: `android:name=".App"`, `".MainActivity"`,
+`".LaunchActivity"`. A relative component name is resolved by AAPT2
+against the manifest's own top-level `package` attribute — not directly
+against the Gradle `namespace` property. This project deliberately keeps
+`namespace "com.linksuite.app"` (where the Java sources actually live)
+different from `applicationId "com.linksuite.companionshell"` (chosen
+earlier to avoid colliding with the native LinkSuite app). The user's
+pipeline's applicationId-rewriting step rewrites the manifest's `package`
+attribute to match the applicationId it assigns — so the final compiled
+manifest ends up declaring the components as
+`com.linksuite.companionshell.App`, `com.linksuite.companionshell.MainActivity`,
+`com.linksuite.companionshell.LaunchActivity`. None of those classes
+exist — the real compiled classes are `com.linksuite.app.App`,
+`com.linksuite.app.MainActivity`, `com.linksuite.app.LaunchActivity`.
+Android throws `ClassNotFoundException` instantiating the Application
+object, which happens before `MainActivity`, before any view is ever
+created — an immediate, silent crash on every single launch.
+
+### Evidence (not speculation)
+Extracted and inspected the user's own actual pipeline-built, pipeline-signed
+`app-release.apk` directly:
+- `aapt`-decoded `AndroidManifest.xml` from inside that exact APK shows:
+  `android:name="com.linksuite.companionshell.App"`,
+  `android:name="com.linksuite.companionshell.MainActivity"`,
+  `android:name="com.linksuite.companionshell.LaunchActivity"`.
+- `strings classes.dex | grep "Lcom/linksuite/"` on that same APK shows
+  only `Lcom/linksuite/app/App;`, `Lcom/linksuite/app/MainActivity;`,
+  `Lcom/linksuite/app/LaunchActivity;` — the `com.linksuite.companionshell.*`
+  classes the manifest references **do not exist anywhere in the dex**.
+- This fully explains the symptom: installs fine (the signature and
+  package metadata are all consistent), opens, and crashes instantly
+  with no visible content, because the system can't instantiate the
+  very first object of the app.
+
+### Fix
+Changed all three to fully-qualified names
+(`com.linksuite.app.App`, `com.linksuite.app.MainActivity`,
+`com.linksuite.app.LaunchActivity`). A fully-qualified name is never
+resolved relative to the manifest's `package` attribute, so this is
+immune to whatever applicationId the pipeline substitutes, regardless of
+how that substitution script works.
+
+### Verified
+Built and signed a release APK (CI-only signing key — the user's pipeline
+has its own), extracted its manifest and dex, confirmed every referenced
+class now exists, then launched it on a real Android 14 emulator exactly
+as the user's device would: `ActivityTaskManager: Displayed
+.../MainActivity ... +1s636ms`, process stayed alive, zero `FATAL
+EXCEPTION`/`AndroidRuntime`/`has died` anywhere in the full logcat
+(GitHub Actions run `48872715852`).

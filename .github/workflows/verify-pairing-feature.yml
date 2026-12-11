@@ -1,0 +1,94 @@
+name: Verify pairing + clipboard sync end-to-end
+on: [workflow_dispatch, push]
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
+      - name: Install npm deps
+        working-directory: capacitor-shell-diag
+        run: npm install
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build debug APK
+        working-directory: capacitor-shell-diag/android
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Generate self-signed TLS cert for the mock PC service
+        working-directory: capacitor-shell-diag/ci
+        run: |
+          openssl req -x509 -newkey rsa:2048 -keyout mock.key -out mock.crt \
+            -days 2 -nodes -subj "/CN=mock-pc"
+
+      - name: Install python deps for the CDP driver
+        run: pip install --break-system-packages websocket-client
+
+      - name: Start mock PC service
+        working-directory: capacitor-shell-diag/ci
+        run: |
+          nohup python3 mock_pc_service.py mock.crt mock.key > mockpc.log 2>&1 &
+          sleep 1
+          cat mockpc.log
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run emulator, launch app, drive real pairing via CDP
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          working-directory: capacitor-shell-diag
+          script: |
+            set -x
+            adb logcat -c
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -W -n com.linksuite.companionshell/com.linksuite.app.MainActivity
+            sleep 5
+            adb exec-out screencap -p > ../ci/pair-screen-initial.png
+            python3 ../ci/cdp_drive_pairing.py
+            DRIVE_EXIT=$?
+            adb exec-out screencap -p > ../ci/pair-screen-final.png
+            adb logcat -d > ../ci/full-logcat.txt
+            echo "----- mock PC server log -----"
+            cat ../ci/mockpc.log
+            exit $DRIVE_EXIT
+
+      - name: Show results
+        if: always()
+        working-directory: capacitor-shell-diag/ci
+        run: |
+          echo "===== mock PC log ====="
+          cat mockpc.log || true
+          echo "===== crash check ====="
+          grep -iE "FATAL|AndroidRuntime: FATAL|has died" full-logcat.txt || echo "none found"
+
+      - name: Publish evidence
+        if: always()
+        working-directory: capacitor-shell-diag/ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="pairing-verify-${{ github.run_number }}"
+          gh release create "$tag" \
+            ../android/app/build/outputs/apk/debug/app-debug.apk \
+            pair-screen-initial.png \
+            pair-screen-final.png \
+            full-logcat.txt \
+            mockpc.log \
+            --title "Pairing feature verification #${{ github.run_number }}" \
+            --notes "commit ${{ github.sha }}" \
+            --repo "${{ github.repository }}" || true

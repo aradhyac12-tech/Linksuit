@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""
+Drives the real LinkSuite Companion WebView via Chrome DevTools Protocol to
+exercise actual pairing + clipboard sync against the mock PC service, end to
+end, on a real emulator -- not a UI-tap simulation (WebView content isn't
+reliably exposed to uiautomator), but real JS calls into the real Capacitor
+bridge running in the real app process.
+"""
+import json
+import subprocess
+import sys
+import time
+import urllib.request
+
+import websocket  # pip install websocket-client
+
+DEVTOOLS_PORT = 9333
+
+
+def adb(*args):
+    return subprocess.run(["adb"] + list(args), capture_output=True, text=True, check=True).stdout
+
+
+def find_devtools_socket():
+    out = adb("shell", "cat", "/proc/net/unix")
+    for line in out.splitlines():
+        if "webview_devtools_remote" in line and "@" in line:
+            return line.split("@", 1)[1].strip().split()[0] if False else line.strip().split()[-1].lstrip("@")
+    raise RuntimeError("No webview_devtools_remote socket found -- is WebView debugging enabled?")
+
+
+def main():
+    socket_name = None
+    for attempt in range(20):
+        try:
+            socket_name = find_devtools_socket()
+            break
+        except RuntimeError:
+            time.sleep(1)
+    if not socket_name:
+        print("FAILED: could not find webview devtools socket", flush=True)
+        sys.exit(1)
+    print(f"Found devtools socket: {socket_name}", flush=True)
+
+    adb("forward", f"tcp:{DEVTOOLS_PORT}", f"localabstract:{socket_name}")
+    time.sleep(1)
+
+    targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{DEVTOOLS_PORT}/json").read())
+    page = next(t for t in targets if t.get("type") == "page")
+    ws_url = page["webSocketDebuggerUrl"]
+    print(f"Connecting to {ws_url}", flush=True)
+
+    ws = websocket.create_connection(ws_url, timeout=15)
+    msg_id = [0]
+
+    def eval_js(expr, await_promise=False):
+        msg_id[0] += 1
+        ws.send(json.dumps({
+            "id": msg_id[0], "method": "Runtime.evaluate",
+            "params": {"expression": expr, "awaitPromise": await_promise, "returnByValue": True},
+        }))
+        while True:
+            resp = json.loads(ws.recv())
+            if resp.get("id") == msg_id[0]:
+                return resp
+
+    # 1. Pair against the mock PC service (reachable from the emulator as 10.0.2.2).
+    pair_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.pair({host:'10.0.2.2',port:52122,code:'000000'})"
+        ".then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    print("PAIR RESULT:", json.dumps(pair_resp), flush=True)
+    result_value = pair_resp.get("result", {}).get("result", {}).get("value")
+    if not result_value or '"status":"paired"' not in result_value:
+        print("FAILED: pairing did not succeed", flush=True)
+        sys.exit(1)
+    print("PAIRING SUCCEEDED:", result_value, flush=True)
+
+    # 2. Connect the persistent peer channel.
+    connect_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.connect().then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    print("CONNECT RESULT:", json.dumps(connect_resp), flush=True)
+
+    time.sleep(1)
+
+    # 3. Push a known clipboard value from the phone to the mock PC.
+    eval_js("Capacitor.Plugins.LinkSuite.readClipboard()")  # warm up clipboard service
+    set_clip = eval_js(
+        "navigator.clipboard && navigator.clipboard.writeText ? "
+        "navigator.clipboard.writeText('hello-from-ci-test').then(()=> 'web-clipboard-set') : 'no-web-clipboard-api'"
+    )
+    print("SET CLIPBOARD (web):", json.dumps(set_clip), flush=True)
+
+    push_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.pushClipboard().then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    print("PUSH RESULT:", json.dumps(push_resp), flush=True)
+
+    # 4. Wait for the mock PC's proactive clipboard.push to arrive, then read the DOM.
+    time.sleep(4)
+    dom_check = eval_js("document.getElementById('lastReceivedText').textContent")
+    print("DOM lastReceivedText:", json.dumps(dom_check), flush=True)
+    received_value = dom_check.get("result", {}).get("result", {}).get("value", "")
+    if received_value != "hello-from-mock-pc":
+        print(f"FAILED: expected 'hello-from-mock-pc' in UI, got {received_value!r}", flush=True)
+        sys.exit(1)
+    print("CLIPBOARD ROUND TRIP (PC -> phone) CONFIRMED IN UI", flush=True)
+
+
+if __name__ == "__main__":
+    main()
