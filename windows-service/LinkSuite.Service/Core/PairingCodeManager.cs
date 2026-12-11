@@ -36,8 +36,8 @@ public class PairingCodeManager
 
         var tcs = approvalTcs; // capture for closures below
         ApprovalRequested?.Invoke(deviceName,
-            approve: () => tcs.TrySetResult(true),
-            deny: () => tcs.TrySetResult(false));
+            () => tcs.TrySetResult(true),  // approve
+            () => tcs.TrySetResult(false)); // deny
         return true;
     }
 }
