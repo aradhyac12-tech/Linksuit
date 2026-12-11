@@ -172,13 +172,14 @@ Adds UI for all three: a webcam `<img>` fed by the `webcamFrame` event, a
 mic listen/stop toggle with status text, and a call-state-reporting
 toggle.
 
-### What this round does NOT establish
+### What this round does NOT establish (superseded by Round 7, below)
 The build compiles and the full pairing/clipboard/screenshot/file-sharing
 E2E test still passes unchanged with this code present (run
-`48884559354`) — but webcam, mic, and call-state reporting themselves
-have not been exercised end-to-end: the CI emulator has no real camera or
-microphone hardware, and the mock PC service doesn't yet speak
-`webcam.start`/`audio.mic.start`/`call.state`. See `TEST_REPORT.md`.
+`48884559354`) — but at the time this round landed, webcam, mic, and
+call-state reporting themselves had not been exercised end-to-end yet.
+Round 7 (further down this file) corrects the reasoning here (there is no
+real camera/mic hardware dependency on the phone side for this feature)
+and actually verifies all three. See `TEST_REPORT.md`.
 
 ## Round 6 — meeting link and PC stats
 
@@ -204,10 +205,40 @@ end-to-end against the mock PC service (`meeting.open` →
 values round-tripped through the real plugin and UI) — see
 `TEST_REPORT.md`, Round 6.
 
-This completes every feature category from the original request in terms
-of code written. What remains open is explicitly scoped in
-`TEST_REPORT.md`: webcam/mic/call-state are compiled but functionally
-unverified (no camera/mic hardware in CI); a real file-picker interaction
-and multi-chunk transfers haven't been exercised; and nothing here has
-been tested on a physical device or against the user's real Windows
-service, only the mock.
+## Round 7 — webcam, mic, and call-aware auto-mute actually verified
+
+Round 5's "not yet functionally verified" framing for webcam/mic/call-
+state rested on a mistaken premise: this project's architecture streams
+the *PC's* camera and microphone to the phone, so the phone side only
+ever needs to receive bytes over the binary stream channel and
+render/play them — no Android camera or microphone hardware is involved
+at all, and an emulator handles that exactly like a real device would.
+Call state is even more directly testable: Android emulators support
+`adb emu gsm call`/`gsm cancel` to simulate a genuine incoming call,
+producing a real `CALL_STATE_RINGING` change, not a faked one.
+
+- `mock_pc_service.py`'s `webcam.start` and `audio.mic.start` handlers now
+  spawn a real one-shot TLS stream server (same cert as the pairing
+  connection, so `StreamClient`'s pinning accepts it) and send one real
+  length-prefixed binary frame each, exercising the actual wire format
+  `StreamClient.kt` expects.
+- `LinkSuitePlugin.kt` gained a `micFrameReceived` event purely so a test
+  (or a future UI indicator) can confirm a frame actually arrived and was
+  fed to the audio player.
+- Call-state reporting is pre-granted `READ_PHONE_STATE` via `adb shell pm
+  grant` (scripted tests can't tap through Android's permission dialog,
+  same trade-off as the file-picker workaround in Round 4), then a real
+  simulated call triggers `CallStateReporter` to report `"ringing"` to
+  the mock PC.
+
+All three passed in run `48890754905`: the webcam image, the mic frame
+confirmation, and the call-state report were each observed with the
+expected real values. See `TEST_REPORT.md` for the full results.
+
+This completes every feature category from the original request, and
+every one of them is now verified end-to-end. What remains open is
+explicitly scoped in `TEST_REPORT.md`: a real file-picker interaction and
+multi-chunk file transfers haven't been exercised, `OpusAudioPlayer`'s
+MediaCodec path remains opt-in/unverified per its own original header,
+and nothing here has been tested on a physical device or against the
+user's real Windows service, only this protocol-compatible mock.

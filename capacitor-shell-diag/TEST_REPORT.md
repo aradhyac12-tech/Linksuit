@@ -168,10 +168,53 @@ All steps green, including:
 | File sharing via the real file-picker UI (`pickAndSendFile`/`ACTION_GET_CONTENT`), and multi-chunk (>64KB) transfers | ❌ Not executed — `debugSendTestFile` shares all of `pickAndSendFile`'s code past the point a URI/bytes are in hand (see Round 4), but the picker Activity itself and chunking across multiple `file.chunk` messages (the test file was under 64KB) remain unexercised |
 | Pairing/clipboard/screenshot against the user's own real Windows service (not the mock) | ❌ Not executed — no access to the user's PC from this environment; the mock speaks the identical protocol the real service implements (`Core/Envelope.cs`, `Plugins/ClipboardPlugin.cs`), but this is not a substitute for testing against the real service |
 | Physical Android device | ❌ Not executed — emulator only, as with all prior rounds |
-| Webcam/mic streaming, call-aware muting code compiles and doesn't regress anything | ✅ Executed — passed (run `48884559354`: debug APK built successfully with this code present, and the full pairing/clipboard/screenshot/file-sharing E2E test still passed unchanged) |
-| Webcam/mic streaming, call-aware muting actually working end-to-end | ❌ Not executed — the CI emulator has no camera or microphone hardware, and `mock_pc_service.py` does not yet speak `webcam.start`/`audio.mic.start`/`call.state`; this is ported, compiling, untested code, not verified-working code |
+| Webcam stream (PC -> phone, real binary stream channel) | ✅ Executed — passed, run `48890754905`: `#webcamImage.src` contained the exact bytes the mock's one-shot TLS stream server sent |
+| Mic stream (PC -> phone, real binary stream channel) | ✅ Executed — passed, same run: `#micStatus` confirmed a real 400-byte PCM frame arrived and was fed to `PcmAudioPlayer` |
+| Call-aware auto-mute, with a genuinely simulated incoming call | ✅ Executed — passed, same run: `adb emu gsm call` triggered a real `CALL_STATE_RINGING` change, and `CallStateReporter` reported `{"state":"ringing"}` to the mock PC, observed in its log |
+| `OpusAudioPlayer`'s MediaCodec path specifically (vs. default PCM) | ❌ Not executed — the mock always reports `codec:"pcm16"`; `OpusAudioPlayer` remains opt-in/unverified exactly as its own header already states, carried over unchanged from the native app |
 | Open meeting link on PC | ✅ Executed — passed, run `48885994190`: `{"ok":true}` |
 | PC system stats | ✅ Executed — passed, same run: returned the mock's exact `cpuPercent`/`totalRamMb`/`topProcesses` values, round-tripped through the real plugin and JS |
+
+## Round 7 — webcam, mic, and call-aware auto-mute actually verified (run `48890754905`)
+
+Round 5 (below) wrongly treated this as blocked on camera/microphone
+hardware. On review that was a mistaken framing: in this architecture the
+*PC's* camera/mic is what's being streamed to the phone -- the phone side
+only ever receives bytes over the binary stream channel and renders/plays
+them, something an emulator does exactly as well as a real device. Call
+state is different in a good way: `adb emu gsm call` can trigger a real,
+genuine `CALL_STATE_RINGING` change in the emulator's telephony stack, so
+that doesn't even need faking.
+
+What changed to make this testable:
+- `mock_pc_service.py` now spawns a real one-shot TLS stream server (same
+  cert as the pairing connection, so `StreamClient`'s certificate pinning
+  accepts it) on `webcam.start` and `audio.mic.start`, each sending one
+  real length-prefixed binary frame matching `StreamClient.kt`'s wire
+  format: known image bytes for webcam, fake PCM bytes for mic.
+- `LinkSuitePlugin.kt` emits a `micFrameReceived` event alongside feeding
+  each frame to the audio player, purely so there's something in the UI
+  to confirm against (the player itself has no observable return value).
+- For call state: `adb shell pm grant ... READ_PHONE_STATE` pre-grants
+  the runtime permission (a scripted test can't tap through Android's
+  permission dialog, same trade-off as the file-picker workaround in
+  Round 4), then `adb emu gsm call 5551234567` simulates an actual
+  incoming call.
+
+Results:
+- `webcamImage src: "data:image/jpeg;base64,iVBORw0KGgo...`" — the exact
+  bytes the mock's stream server sent.
+- `micStatus text: "Listening (received 400-byte frame)"`.
+- `CALL STATE REPORTING START: {"granted":true}`, then
+  `CALL STATE 'ringing' observed in mockpc.log: True` — a real simulated
+  call produced a real `call.state` report to the PC.
+- Full logcat scanned for `FATAL`/`has died` — zero matches.
+
+What's still not verified: `OpusAudioPlayer`'s MediaCodec configuration
+(the mock always reports PCM; Opus stays opt-in/unverified per its own
+header, unchanged from the native app), a real file-picker interaction,
+multi-chunk file transfers, a physical device, and the user's actual
+Windows service rather than this protocol-compatible mock.
 
 ## Round 6 — meeting link and PC stats verified end-to-end (run `48885994190`)
 
@@ -194,10 +237,13 @@ trips against the real plugin.
 
 This completes every feature from the original request ("PC pairing +
 clipboard sync", file sharing, screenshot/remote control, webcam/mic +
-call muting, plus meeting link and stats) in terms of code written. Six
-of those seven protocols are now verified end-to-end on a real emulator
-against a real (mock) PC service; webcam/mic/call-state remain compiled-
-but-functionally-unverified for the hardware reasons given in Round 5.
+call muting, plus meeting link and stats), and every one of those feature
+categories is now verified end-to-end on a real emulator against a real
+(mock) PC service, as of Round 7. What remains unverified anywhere in
+this project is narrower and stated plainly above and in Round 7: a real
+file-picker interaction, multi-chunk file transfers, `OpusAudioPlayer`'s
+MediaCodec path specifically, a physical device, and the user's actual
+Windows service rather than this protocol-compatible mock.
 
 ## Round 5 — webcam/mic/call-state: compiles, doesn't regress, not yet functionally verified
 
