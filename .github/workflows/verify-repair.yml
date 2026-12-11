@@ -1,6 +1,9 @@
 name: Verify repaired LinkSuite Companion on a real emulator
 on: [workflow_dispatch, push]
 
+permissions:
+  contents: write
+
 jobs:
   verify:
     runs-on: ubuntu-latest
