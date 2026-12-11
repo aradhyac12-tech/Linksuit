@@ -94,29 +94,27 @@ def main():
 
     # 3. Push a known clipboard value from the phone to the mock PC.
     #
-    # navigator.clipboard.writeText() is the async Web Clipboard API: in a
-    # WebView it resolves "successfully" without necessarily touching the
-    # Android system ClipboardManager (no permission prompt is shown in a
-    # headless/CI context, so it can silently no-op). That's why the first
-    # run of this test saw pushClipboard() report {"status":"empty"} even
-    # though the JS call appeared to succeed. document.execCommand('copy')
-    # on a real focused, selected <textarea> is the older synchronous path
-    # and *does* go through the system clipboard in a WebView, so use that
-    # instead to actually exercise LinkSuitePlugin.pushClipboard()'s real
-    # ClipboardManager.getPrimaryClip() read.
+    # Two web-side approaches to seed the clipboard were tried and both
+    # failed in this headless WebView: navigator.clipboard.writeText()
+    # resolves without error but never touches the Android system
+    # ClipboardManager that LinkSuitePlugin.pushClipboard() reads from (no
+    # permission prompt in CI, so it silently no-ops -- confirmed by
+    # pushClipboard() reporting {"status":"empty"} in run 48880288731), and
+    # document.execCommand('copy') needs a real user gesture a scripted
+    # Runtime.evaluate call can't provide (confirmed "execCommand-copy-
+    # failed" in run 48880933045). So this uses LinkSuitePlugin's
+    # debugSetClipboard() test helper, which calls the exact same
+    # ClipboardManager.setPrimaryClip() a real external copy action would.
+    # This still genuinely exercises pushClipboard()'s real
+    # ClipboardManager.getPrimaryClip() read and clipboard.push send --
+    # only how the text enters the clipboard is substituted, and in real
+    # usage that always happens outside this app anyway.
     set_clip = eval_js(
-        "(function(){"
-        "var ta=document.createElement('textarea');"
-        "ta.value='hello-from-ci-test';"
-        "ta.style.position='fixed';ta.style.top='0';ta.style.left='0';"
-        "document.body.appendChild(ta);"
-        "ta.focus();ta.select();"
-        "var ok=document.execCommand('copy');"
-        "document.body.removeChild(ta);"
-        "return ok ? 'execCommand-copy-ok' : 'execCommand-copy-failed';"
-        "})()"
+        "Capacitor.Plugins.LinkSuite.debugSetClipboard({text:'hello-from-ci-test'})"
+        ".then(()=> 'clipboard-set-via-debug-helper')",
+        await_promise=True,
     )
-    print("SET CLIPBOARD (web):", json.dumps(set_clip), flush=True)
+    print("SET CLIPBOARD (debug helper):", json.dumps(set_clip), flush=True)
     time.sleep(0.5)
 
     push_resp = eval_js(

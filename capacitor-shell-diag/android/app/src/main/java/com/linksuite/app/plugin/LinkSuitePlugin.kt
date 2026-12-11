@@ -180,6 +180,23 @@ class LinkSuitePlugin : Plugin() {
         call.resolve(ret)
     }
 
+    // Test-only helper: sets the system clipboard directly, the same way
+    // setLocalClipboard() does for an incoming clipboard.push. This exists
+    // because automated CI tests (no real human to copy text in another
+    // app) have no reliable way to populate the Android system clipboard
+    // from WebView JS -- navigator.clipboard.writeText() silently no-ops
+    // without a permission prompt, and document.execCommand('copy') needs
+    // a user gesture a scripted test can't produce. It does not change
+    // what pushClipboard() itself does: that still only reads
+    // ClipboardManager.getPrimaryClip(), exactly as it would for a real
+    // user who copied text somewhere else. Not called anywhere in www/.
+    @PluginMethod
+    fun debugSetClipboard(call: PluginCall) {
+        val text = call.getString("text") ?: ""
+        setLocalClipboard(text)
+        call.resolve()
+    }
+
     @PluginMethod
     fun readClipboard(call: PluginCall) {
         val text = readLocalClipboard()
