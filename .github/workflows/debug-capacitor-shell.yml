@@ -72,3 +72,16 @@ jobs:
         with:
           name: capacitor-shell-logcat
           path: capacitor-shell-logcat.txt
+
+      # Confirmed working (launched cleanly on the emulator above) - publish
+      # it as a release asset so it can be pulled past the blocked
+      # actions-artifact blob-storage host, same as the other builds.
+      - name: Publish verified-working APK as a GitHub Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="capacitor-shell-build-${{ github.run_number }}"
+          gh release create "$tag" capacitor-shell/android/app/build/outputs/apk/debug/app-debug.apk \
+            --title "Capacitor shell build #${{ github.run_number }} (emulator-verified)" \
+            --notes "Launched cleanly on a CI emulator - built from commit ${{ github.sha }}" \
+            --repo "${{ github.repository }}"
