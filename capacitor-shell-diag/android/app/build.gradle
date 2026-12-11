@@ -16,10 +16,22 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        // CI-only signing key so `assembleRelease` can be installed and launch-tested
+        // on an emulator here. The user's own build pipeline signs its own release
+        // output with its own "duospace-release" key regardless of this config.
+        ciRelease {
+            storeFile file('keystore/ci-release.keystore')
+            storePassword 'cishellpass'
+            keyAlias 'ci-release'
+            keyPassword 'cishellpass'
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.ciRelease
         }
     }
 }

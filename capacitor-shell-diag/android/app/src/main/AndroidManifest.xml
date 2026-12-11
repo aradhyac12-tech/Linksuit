@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
-        android:name=".App"
+        android:name="com.linksuite.app.App"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -12,7 +12,7 @@
 
         <!-- MainActivity is the app's real, single launcher. -->
         <activity
-            android:name=".MainActivity"
+            android:name="com.linksuite.app.MainActivity"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
@@ -32,7 +32,7 @@
              long-press "Diagnostics" shortcut on the app icon (res/xml/shortcuts.xml).
              It is not a launcher, so there is only ever one app icon. -->
         <activity
-            android:name=".LaunchActivity"
+            android:name="com.linksuite.app.LaunchActivity"
             android:label="LinkSuite Diagnostics"
             android:process=":diag"
             android:exported="true"
