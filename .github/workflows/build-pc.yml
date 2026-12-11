@@ -7,6 +7,9 @@ on:
       - ".github/workflows/build-pc.yml"
   workflow_dispatch: {}
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -31,3 +34,22 @@ jobs:
         with:
           name: LinkSuite.Service-win-x64
           path: publish/
+
+      # Actions-artifact downloads are served from Azure Blob Storage, which
+      # some networks/proxies block. A GitHub Release asset is served from
+      # github.com/objects.githubusercontent.com instead, so it's reachable
+      # more broadly — this is the actual delivery path for this project.
+      - name: Zip publish output
+        shell: pwsh
+        run: Compress-Archive -Path publish/* -DestinationPath LinkSuite.Service-win-x64.zip
+
+      - name: Publish as a GitHub Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="pc-build-${{ github.run_number }}"
+          gh release create "$tag" LinkSuite.Service-win-x64.zip \
+            --title "PC service build #${{ github.run_number }}" \
+            --notes "Automated build from commit ${{ github.sha }}" \
+            --repo "${{ github.repository }}"

@@ -7,6 +7,9 @@ on:
       - ".github/workflows/build-android.yml"
   workflow_dispatch: {}
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -39,3 +42,15 @@ jobs:
         with:
           name: LinkSuite-debug-apk
           path: android-app/app/build/outputs/apk/debug/*.apk
+
+      # Same reasoning as build-pc.yml: release assets are reachable from
+      # networks that block the Azure-Blob-backed actions-artifact downloads.
+      - name: Publish as a GitHub Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="android-build-${{ github.run_number }}"
+          gh release create "$tag" android-app/app/build/outputs/apk/debug/*.apk \
+            --title "Android APK build #${{ github.run_number }}" \
+            --notes "Automated build from commit ${{ github.sha }}" \
+            --repo "${{ github.repository }}"
