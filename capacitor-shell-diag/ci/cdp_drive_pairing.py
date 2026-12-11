@@ -93,22 +93,48 @@ def main():
     time.sleep(1)
 
     # 3. Push a known clipboard value from the phone to the mock PC.
-    eval_js("Capacitor.Plugins.LinkSuite.readClipboard()")  # warm up clipboard service
+    #
+    # navigator.clipboard.writeText() is the async Web Clipboard API: in a
+    # WebView it resolves "successfully" without necessarily touching the
+    # Android system ClipboardManager (no permission prompt is shown in a
+    # headless/CI context, so it can silently no-op). That's why the first
+    # run of this test saw pushClipboard() report {"status":"empty"} even
+    # though the JS call appeared to succeed. document.execCommand('copy')
+    # on a real focused, selected <textarea> is the older synchronous path
+    # and *does* go through the system clipboard in a WebView, so use that
+    # instead to actually exercise LinkSuitePlugin.pushClipboard()'s real
+    # ClipboardManager.getPrimaryClip() read.
     set_clip = eval_js(
-        "navigator.clipboard && navigator.clipboard.writeText ? "
-        "navigator.clipboard.writeText('hello-from-ci-test').then(()=> 'web-clipboard-set') : 'no-web-clipboard-api'"
+        "(function(){"
+        "var ta=document.createElement('textarea');"
+        "ta.value='hello-from-ci-test';"
+        "ta.style.position='fixed';ta.style.top='0';ta.style.left='0';"
+        "document.body.appendChild(ta);"
+        "ta.focus();ta.select();"
+        "var ok=document.execCommand('copy');"
+        "document.body.removeChild(ta);"
+        "return ok ? 'execCommand-copy-ok' : 'execCommand-copy-failed';"
+        "})()"
     )
     print("SET CLIPBOARD (web):", json.dumps(set_clip), flush=True)
+    time.sleep(0.5)
 
     push_resp = eval_js(
         "Capacitor.Plugins.LinkSuite.pushClipboard().then(r => JSON.stringify(r))",
         await_promise=True,
     )
     print("PUSH RESULT:", json.dumps(push_resp), flush=True)
+    push_value = push_resp.get("result", {}).get("result", {}).get("value", "")
+    if '"status":"sent"' not in push_value:
+        print(f"FAILED: pushClipboard did not report sent: {push_value!r}", flush=True)
+        sys.exit(1)
 
     # 4. Wait for the mock PC's proactive clipboard.push to arrive, then read the DOM.
     time.sleep(4)
-    dom_check = eval_js("document.getElementById('lastReceivedText').textContent")
+    dom_check = eval_js(
+        "(function(){var el=document.getElementById('lastReceivedText');"
+        "return el ? el.textContent : '__ELEMENT_NOT_FOUND__';})()"
+    )
     print("DOM lastReceivedText:", json.dumps(dom_check), flush=True)
     received_value = dom_check.get("result", {}).get("result", {}).get("value", "")
     if received_value != "hello-from-mock-pc":
