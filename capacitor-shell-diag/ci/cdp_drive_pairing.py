@@ -320,7 +320,7 @@ def main():
     if "FATAL EXCEPTION" in scanner_logcat:
         print("FAILED: opening the QR scanner crashed the app:\n" + scanner_logcat, flush=True)
         sys.exit(1)
-    adb("exec-out", "screencap", "-p")  # just confirms the device is still responsive, not saved
+    subprocess.run(["adb", "shell", "echo", "still-alive"], check=True)  # confirms device is still responsive
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     time.sleep(1)
     print("QR SCANNER OPENS WITHOUT CRASHING (camera permission now requested/granted first) CONFIRMED", flush=True)
