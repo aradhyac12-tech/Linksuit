@@ -14,16 +14,16 @@ using System.Text.Json;
 // mock.
 if (args.Contains("--self-test"))
 {
+    // This is a WinExe (GUI subsystem) app, so Console.WriteLine output is
+    // silently lost when run from a shell - it never gets an attached
+    // console. Write the result to a file next to the exe instead, so a CI
+    // step (or anyone else) can actually read it.
     var sample = new Envelope("pair.accept", "test-id", 0, new { deviceId = "x" });
     var json = JsonSerializer.Serialize(sample, WireJson.Options);
-    Console.WriteLine(json);
-    if (json.Contains("\"type\":") && json.Contains("\"id\":") && !json.Contains("\"Type\":"))
-    {
-        Console.WriteLine("SELF-TEST PASSED: wire JSON uses lowercase keys");
-        return;
-    }
-    Console.WriteLine("SELF-TEST FAILED: wire JSON does not use the expected lowercase keys");
-    Environment.Exit(1);
+    var pass = json.Contains("\"type\":") && json.Contains("\"id\":") && !json.Contains("\"Type\":");
+    var resultPath = Path.Combine(AppContext.BaseDirectory, "self-test-result.txt");
+    File.WriteAllText(resultPath, (pass ? "SELF-TEST PASSED" : "SELF-TEST FAILED") + "\n" + json + "\n");
+    Environment.Exit(pass ? 0 : 1);
 }
 
 // This app is a WinExe with no console window. Before this fix, any startup

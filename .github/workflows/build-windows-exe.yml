@@ -42,9 +42,15 @@ jobs:
 
       - name: Verify wire protocol JSON casing against the real built exe
         run: |
-          $output = & .\publish\LinkSuite.Service.exe --self-test
-          Write-Host $output
-          if ($LASTEXITCODE -ne 0 -or ($output -notmatch "SELF-TEST PASSED")) {
+          Remove-Item -ErrorAction SilentlyContinue .\publish\self-test-result.txt
+          Start-Process -FilePath .\publish\LinkSuite.Service.exe -ArgumentList "--self-test" -Wait -NoNewWindow
+          if (-not (Test-Path .\publish\self-test-result.txt)) {
+            Write-Host "::error::self-test-result.txt was never written - the exe didn't reach the self-test code at all"
+            exit 1
+          }
+          $result = Get-Content .\publish\self-test-result.txt -Raw
+          Write-Host $result
+          if ($result -notmatch "SELF-TEST PASSED") {
             Write-Host "::error::Real service exe is not emitting the expected lowercase wire protocol JSON"
             exit 1
           }
