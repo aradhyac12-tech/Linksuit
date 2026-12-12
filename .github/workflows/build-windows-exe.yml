@@ -11,6 +11,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: windows-service/LinkSuite.Service
@@ -37,6 +39,13 @@ jobs:
       - name: Zip publish output
         run: Compress-Archive -Path publish\* -DestinationPath LinkSuite-Service-win-x64.zip
         shell: pwsh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LinkSuite-Service-win-x64
+          path: |
+            LinkSuite.Service/publish/LinkSuite.Service.exe
+            LinkSuite.Service/LinkSuite-Service-win-x64.zip
 
       - name: Publish release with the exe
         env:
