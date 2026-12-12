@@ -40,6 +40,16 @@ jobs:
         run: dir publish
         shell: pwsh
 
+      - name: Verify wire protocol JSON casing against the real built exe
+        run: |
+          $output = & .\publish\LinkSuite.Service.exe --self-test
+          Write-Host $output
+          if ($LASTEXITCODE -ne 0 -or ($output -notmatch "SELF-TEST PASSED")) {
+            Write-Host "::error::Real service exe is not emitting the expected lowercase wire protocol JSON"
+            exit 1
+          }
+        shell: pwsh
+
       - name: Zip publish output
         run: Compress-Archive -Path publish\* -DestinationPath LinkSuite-Service-win-x64.zip
         shell: pwsh

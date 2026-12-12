@@ -58,7 +58,7 @@ public class LinkServerHost(
             string? line;
             while ((line = await reader.ReadLineAsync(ct)) != null)
             {
-                var envelope = JsonSerializer.Deserialize<Envelope>(line);
+                var envelope = JsonSerializer.Deserialize<Envelope>(line, WireJson.Options);
                 if (envelope is null) continue;
 
                 if (envelope.Type == "pair.request")
@@ -123,7 +123,7 @@ public class LinkServerHost(
         public string DeviceId { get; set; } = "";
         public async Task SendAsync(Envelope envelope, CancellationToken ct)
         {
-            var json = JsonSerializer.Serialize(envelope);
+            var json = JsonSerializer.Serialize(envelope, WireJson.Options);
             await writer.WriteLineAsync(json);
         }
     }

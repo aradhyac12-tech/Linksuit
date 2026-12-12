@@ -1,6 +1,30 @@
 using LinkSuite.Service.Core;
 using LinkSuite.Service.Plugins;
 using Microsoft.Extensions.Hosting.WindowsServices;
+using System.Text.Json;
+
+// Run with --self-test to verify, against the REAL compiled serializer (not
+// a hand-written mock), that outgoing wire protocol JSON uses the lowercase
+// keys docs/PROTOCOL.md and every client (Android, the CI mock PC service)
+// expect. This exact mismatch - the real service silently sending
+// PascalCase ("Type") instead of "type" - broke every real pairing attempt
+// undetected, because CI only ever exercised a Python mock that already
+// used the correct lowercase keys, never this actual serializer. Checked
+// here, at the one real build artifact that matters, instead of only in a
+// mock.
+if (args.Contains("--self-test"))
+{
+    var sample = new Envelope("pair.accept", "test-id", 0, new { deviceId = "x" });
+    var json = JsonSerializer.Serialize(sample, WireJson.Options);
+    Console.WriteLine(json);
+    if (json.Contains("\"type\":") && json.Contains("\"id\":") && !json.Contains("\"Type\":"))
+    {
+        Console.WriteLine("SELF-TEST PASSED: wire JSON uses lowercase keys");
+        return;
+    }
+    Console.WriteLine("SELF-TEST FAILED: wire JSON does not use the expected lowercase keys");
+    Environment.Exit(1);
+}
 
 // This app is a WinExe with no console window. Before this fix, any startup
 // exception (a missing native DLL, a port already in use, a cert-write
