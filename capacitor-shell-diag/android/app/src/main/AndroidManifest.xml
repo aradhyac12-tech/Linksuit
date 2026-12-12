@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:name="com.linksuite.app.App"
@@ -26,6 +27,19 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- zxing-android-embedded's own manifest declares this activity with
+             android:screenOrientation="landscape" by default, which is why the
+             QR scanner opened sideways even with IntentIntegrator's runtime
+             orientation-lock option set. Declaring it again here, in the app
+             module, overrides that (app manifest entries win over library
+             ones during manifest merging) and locks it to the same portrait
+             orientation as the rest of the app. -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:screenOrientation="portrait"
+            android:theme="@style/zxing_CaptureTheme"
+            tools:replace="screenOrientation" />
 
         <!-- Diagnostics screen: kept in a separate process so it stays available if the
              main WebView process crashes, and reachable without a computer via a

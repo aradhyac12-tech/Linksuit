@@ -36,6 +36,23 @@ jobs:
         working-directory: capacitor-shell-diag/android
         run: ./gradlew assembleDebug --stacktrace
 
+      - name: Verify CaptureActivity's orientation override actually merged in
+        working-directory: capacitor-shell-diag/android
+        run: |
+          set -e
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -print -quit)"
+          DUMP="$("$AAPT" dump xmltree app/build/outputs/apk/debug/app-debug.apk AndroidManifest.xml)"
+          BLOCK="$(echo "$DUMP" | grep -A8 'journeyapps.barcodescanner.CaptureActivity')"
+          echo "$BLOCK"
+          # screenOrientation="portrait" is resource value 0x1; landscape (zxing's
+          # own default, and the bug reported) is 0x0. Fail loudly if the app
+          # module's override in AndroidManifest.xml didn't win the merge.
+          if ! echo "$BLOCK" | grep -q 'screenOrientation(0x0101001e)=0x1'; then
+            echo "::error::CaptureActivity is not locked to portrait in the built APK - the manifest override did not take effect."
+            exit 1
+          fi
+          echo "CaptureActivity screenOrientation=portrait CONFIRMED IN BUILT APK"
+
       - name: Generate self-signed TLS cert for the mock PC service
         working-directory: capacitor-shell-diag/ci
         run: |
