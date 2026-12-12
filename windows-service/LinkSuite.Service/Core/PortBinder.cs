@@ -14,7 +14,7 @@ namespace LinkSuite.Service.Core;
 /// </summary>
 public static class PortBinder
 {
-    public static TcpListener StartTcp(int port, string label)
+    private static TcpListener TryBind(int port)
     {
         var listener = new TcpListener(IPAddress.Any, port);
         // A socket from a previous run that was killed (Task Manager "End
@@ -25,19 +25,50 @@ public static class PortBinder
         // case reported while testing this repeatedly. ReuseAddress lets a
         // new bind proceed past a lingering TIME_WAIT socket.
         listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+        listener.Start();
+        return listener;
+    }
+
+    /// <summary>
+    /// Binds to the preferred port when possible. If that fails with
+    /// AddressAlreadyInUse (something really is listening there) or
+    /// AccessDenied (WSAEACCES - this is what Windows returns, with no
+    /// owning process visible anywhere, when the port falls inside a
+    /// Hyper-V/WSL dynamic port exclusion range; `netsh interface ipv4
+    /// show excludedportrange protocol=tcp` shows these), falls back to
+    /// port 0 so the OS picks a free ephemeral port outside any such
+    /// range. Callers that need the actual bound port (to put in the QR
+    /// code or a discovery broadcast) read it back from the returned
+    /// listener's LocalEndpoint rather than assuming the preferred one.
+    /// </summary>
+    public static TcpListener StartTcp(int preferredPort, string label)
+    {
         try
         {
-            listener.Start();
+            return TryBind(preferredPort);
         }
-        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        catch (SocketException ex) when (ex.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
         {
-            throw new InvalidOperationException(
-                $"Can't start the {label} (TCP port {port}) - that port is already in use.\n\n" +
-                "This almost always means another copy of LinkSuite Companion Service is " +
-                "already running. Check Task Manager for LinkSuite.Service.exe, end any " +
-                "existing copies (or check the system tray for an existing icon), then try " +
-                "again.", ex);
+            try
+            {
+                var fallback = TryBind(0);
+                var actualPort = ((IPEndPoint)fallback.LocalEndpoint).Port;
+                System.Diagnostics.Debug.WriteLine(
+                    $"{label}: preferred port {preferredPort} unavailable ({ex.SocketErrorCode}), using {actualPort} instead.");
+                return fallback;
+            }
+            catch (SocketException fallbackEx)
+            {
+                throw new InvalidOperationException(
+                    $"Can't start the {label} - port {preferredPort} is unavailable " +
+                    $"({ex.SocketErrorCode}), and even letting Windows pick a free port failed " +
+                    $"({fallbackEx.SocketErrorCode}).\n\n" +
+                    "If the first error was \"address already in use\", another copy of LinkSuite " +
+                    "Companion Service may already be running - check Task Manager for " +
+                    "LinkSuite.Service.exe and the system tray for an existing icon.\n\n" +
+                    "If nothing else is running, this may be a firewall or antivirus blocking the " +
+                    "app from opening any network port at all.", fallbackEx);
+            }
         }
-        return listener;
     }
 }

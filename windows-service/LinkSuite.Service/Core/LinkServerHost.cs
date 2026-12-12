@@ -18,11 +18,19 @@ public class LinkServerHost(
     PluginRegistry plugins,
     ILogger<LinkServerHost> logger) : BackgroundService
 {
-    public const int Port = 52122;
+    private const int PreferredPort = 52122;
+
+    // Mutable: PortBinder falls back to an OS-assigned port if PreferredPort
+    // is unavailable (in use, or blocked by a Hyper-V/WSL port exclusion).
+    // TrayIconHost (QR code) and DiscoveryBroadcaster (LAN broadcast) both
+    // read this live, after the real bind has happened, so they always
+    // advertise whichever port is actually listening.
+    public static int Port { get; private set; } = PreferredPort;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var listener = PortBinder.StartTcp(Port, "LinkSuite control channel");
+        var listener = PortBinder.StartTcp(PreferredPort, "LinkSuite control channel");
+        Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         logger.LogInformation("LinkSuite listening on {Port}", Port);
 
         while (!stoppingToken.IsCancellationRequested)

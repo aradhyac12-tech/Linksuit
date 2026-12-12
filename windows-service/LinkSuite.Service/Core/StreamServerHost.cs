@@ -16,11 +16,18 @@ public class StreamServerHost(
     StreamHub streamHub,
     ILogger<StreamServerHost> logger) : BackgroundService
 {
-    public const int Port = 52123;
+    private const int PreferredPort = 52123;
+
+    // Mutable for the same reason as LinkServerHost.Port - MicPlugin/
+    // WebcamPlugin read this live when telling the phone where to connect
+    // for the binary stream, so a fallback to an OS-assigned port (see
+    // PortBinder) is picked up automatically.
+    public static int Port { get; private set; } = PreferredPort;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var listener = PortBinder.StartTcp(Port, "LinkSuite stream channel");
+        var listener = PortBinder.StartTcp(PreferredPort, "LinkSuite stream channel");
+        Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         logger.LogInformation("LinkSuite stream channel listening on {Port}", Port);
 
         while (!stoppingToken.IsCancellationRequested)

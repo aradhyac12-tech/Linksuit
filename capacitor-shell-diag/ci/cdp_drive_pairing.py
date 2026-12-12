@@ -325,6 +325,31 @@ def main():
     time.sleep(1)
     print("QR SCANNER OPENS WITHOUT CRASHING (camera permission now requested/granted first) CONFIRMED", flush=True)
 
+    # 14b. The real crash reported on-device: the camera scan itself works,
+    # but PairingClient.pair() never caught a failed connection (PC
+    # unreachable, wrong/stale port, connection refused) -- an uncaught
+    # exception inside a launched coroutine kills the whole app. Reproduce
+    # that exact condition (scan a payload pointing at a port nothing is
+    # listening on) via the real plugin method, not just debugScanResult's
+    # happy path, and confirm it comes back as a rejection, not a crash.
+    lines_before_bad_pair = len(subprocess.run(["adb", "logcat", "-d"], capture_output=True, text=True).stdout.splitlines())
+    bad_payload = json.dumps({"host": "10.0.2.2", "port": 59999, "code": "000000"})
+    bad_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.debugScanResult({raw:" + json.dumps(bad_payload) + "})"
+        ".then(r => JSON.stringify(r)).catch(e => 'THREW:' + e)",
+        await_promise=True,
+    )
+    bad_value = bad_resp.get("result", {}).get("result", {}).get("value", "")
+    print("UNREACHABLE-PC SCAN RESULT:", bad_value, flush=True)
+    if "THREW" in str(bad_value) or '"status":"rejected"' not in str(bad_value):
+        print("FAILED: pairing against an unreachable PC did not come back as a clean rejection", flush=True)
+        sys.exit(1)
+    all_lines_after_bad_pair = subprocess.run(["adb", "logcat", "-d"], capture_output=True, text=True).stdout.splitlines()
+    if "FATAL EXCEPTION" in "\n".join(all_lines_after_bad_pair[lines_before_bad_pair:]):
+        print("FAILED: pairing against an unreachable PC crashed the app", flush=True)
+        sys.exit(1)
+    print("UNREACHABLE-PC CONNECT ATTEMPT REJECTED CLEANLY, NO CRASH CONFIRMED", flush=True)
+
     # 15. Scan-to-pair: forget the existing pairing, then feed
     # debugScanResult() the exact JSON payload PairingQrForm.cs puts in the
     # PC tray's QR code (see windows-service/.../PairingQrForm.cs). This
