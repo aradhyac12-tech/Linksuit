@@ -23,14 +23,18 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      # Self-contained + single-file: the result runs on a PC with no .NET
-      # runtime installed, which is the point of handing someone a plain
-      # .exe rather than a "dotnet run" project.
+      # Self-contained (no .NET runtime needed on the target PC) but
+      # deliberately NOT single-file: PublishSingleFile's native-library
+      # self-extraction step is a known weak point for apps with native
+      # interop like OpenCvSharp (webcam capture), and the reported symptom
+      # - the exe closing with no error dialog, no crash-log.txt, and no
+      # Defender trace - points at a failure before .NET's own exception
+      # handling ever got a chance to run, i.e. before/during that
+      # extraction step, not a normal managed exception. A plain
+      # self-contained publish (exe + its DLLs side by side in a folder)
+      # has no such step.
       - name: Publish
-        run: >
-          dotnet publish -c Release -r win-x64 --self-contained true
-          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-          -o publish
+        run: dotnet publish -c Release -r win-x64 --self-contained true -o publish
 
       - name: List publish output
         run: dir publish
@@ -43,11 +47,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: LinkSuite-Service-win-x64
-          path: |
-            LinkSuite.Service/publish/LinkSuite.Service.exe
-            LinkSuite.Service/LinkSuite-Service-win-x64.zip
+          path: LinkSuite.Service/LinkSuite-Service-win-x64.zip
 
-      - name: Publish release with the exe
+      # Not single-file anymore, so LinkSuite.Service.exe needs its sibling
+      # DLLs in the same folder - only the zip is a valid standalone
+      # artifact now. Uploading the bare exe alone would just move today's
+      # silent-failure symptom to a *different*, more obvious cause
+      # (missing DLL) instead of fixing it.
+      - name: Publish release with the build
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -55,7 +62,6 @@ jobs:
           TAG="windows-service-build-${{ github.run_number }}"
           gh release create "$TAG" \
             LinkSuite-Service-win-x64.zip \
-            publish/LinkSuite.Service.exe \
             --title "LinkSuite Windows service build $TAG" \
-            --notes "Automated build from commit ${{ github.sha }}. Run LinkSuite.Service.exe directly, or unzip LinkSuite-Service-win-x64.zip and run it from there." \
+            --notes "Automated build from commit ${{ github.sha }}. Unzip LinkSuite-Service-win-x64.zip somewhere and run LinkSuite.Service.exe from inside that folder - it needs the other files extracted alongside it, it will not run standalone." \
             || true
