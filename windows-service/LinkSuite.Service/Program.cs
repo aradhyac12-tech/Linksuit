@@ -2,7 +2,52 @@ using LinkSuite.Service.Core;
 using LinkSuite.Service.Plugins;
 using Microsoft.Extensions.Hosting.WindowsServices;
 
+// This app is a WinExe with no console window. Before this fix, any startup
+// exception (a missing native DLL, a port already in use, a cert-write
+// failure, etc.) killed the process immediately with nothing visible -
+// exactly "it just closes" with zero clue why. Everything below exists
+// solely to make that failure visible instead of silent.
+static void ReportFatal(Exception ex)
+{
+    try
+    {
+        var dir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LinkSuite");
+        Directory.CreateDirectory(dir);
+        var logPath = Path.Combine(dir, "crash-log.txt");
+        File.AppendAllText(logPath,
+            $"--- {DateTime.Now:yyyy-MM-dd HH:mm:ss} ---{Environment.NewLine}{ex}{Environment.NewLine}{Environment.NewLine}");
+        System.Windows.Forms.MessageBox.Show(
+            $"LinkSuite Companion Service failed to start:\n\n{ex.GetType().Name}: {ex.Message}\n\n" +
+            $"Full details were written to:\n{logPath}",
+            "LinkSuite Companion Service - startup failed",
+            System.Windows.Forms.MessageBoxButtons.OK,
+            System.Windows.Forms.MessageBoxIcon.Error);
+    }
+    catch
+    {
+        // If even crash reporting fails, there's nothing left to do but let
+        // the process exit - but we never want a reporting failure itself
+        // to mask the original exception from whatever caller is watching
+        // the exit code / Event Log.
+    }
+}
+
+AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+{
+    if (e.ExceptionObject is Exception ex) ReportFatal(ex);
+};
+
 var builder = Host.CreateApplicationBuilder(args);
+
+// Without this, an exception thrown inside a BackgroundService's
+// ExecuteAsync (TrayIconHost, DiscoveryBroadcaster, LinkServerHost,
+// StreamServerHost all run as BackgroundServices) is swallowed and that one
+// service just quietly stops - the rest of the app, and the process, keeps
+// running with no indication anything failed. Force it to actually surface.
+builder.Services.Configure<HostOptions>(o =>
+    o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.StopHost);
 
 // Runs as a normal, visible Windows service — shows in services.msc and
 // Task Manager > Services under the name below. No hidden/stealth mode.
@@ -47,4 +92,12 @@ registry.Register(host.Services.GetRequiredService<ScreenshotPlugin>());
 registry.Register(host.Services.GetRequiredService<MeetingLinkPlugin>());
 registry.Register(host.Services.GetRequiredService<TerminalPlugin>());
 
-host.Run();
+try
+{
+    host.Run();
+}
+catch (Exception ex)
+{
+    ReportFatal(ex);
+    throw;
+}
