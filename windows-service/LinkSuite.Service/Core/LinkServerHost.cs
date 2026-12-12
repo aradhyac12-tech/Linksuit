@@ -22,8 +22,7 @@ public class LinkServerHost(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var listener = new TcpListener(IPAddress.Any, Port);
-        listener.Start();
+        var listener = PortBinder.StartTcp(Port, "LinkSuite control channel");
         logger.LogInformation("LinkSuite listening on {Port}", Port);
 
         while (!stoppingToken.IsCancellationRequested)

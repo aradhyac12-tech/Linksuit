@@ -39,6 +39,24 @@ AppDomain.CurrentDomain.UnhandledException += (_, e) =>
     if (e.ExceptionObject is Exception ex) ReportFatal(ex);
 };
 
+// Catches exactly the failure reported during testing: launching a second
+// copy while one is already running raced both for the same TCP ports and
+// surfaced as a bare "Only one usage of each socket address..."
+// SocketException with no indication that's what happened. A named mutex
+// lets us say so outright, before even touching a socket.
+using var singleInstanceMutex = new Mutex(initiallyOwned: true, name: "Global\\LinkSuiteCompanionService", out var createdNew);
+if (!createdNew)
+{
+    System.Windows.Forms.MessageBox.Show(
+        "LinkSuite Companion Service is already running - check your system tray.\n\n" +
+        "If you don't see it there, open Task Manager and end any existing " +
+        "LinkSuite.Service.exe process, then try again.",
+        "LinkSuite Companion Service - already running",
+        System.Windows.Forms.MessageBoxButtons.OK,
+        System.Windows.Forms.MessageBoxIcon.Information);
+    return;
+}
+
 var builder = Host.CreateApplicationBuilder(args);
 
 // Without this, an exception thrown inside a BackgroundService's

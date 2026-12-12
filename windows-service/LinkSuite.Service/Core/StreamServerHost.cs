@@ -20,8 +20,7 @@ public class StreamServerHost(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var listener = new TcpListener(IPAddress.Any, Port);
-        listener.Start();
+        var listener = PortBinder.StartTcp(Port, "LinkSuite stream channel");
         logger.LogInformation("LinkSuite stream channel listening on {Port}", Port);
 
         while (!stoppingToken.IsCancellationRequested)
