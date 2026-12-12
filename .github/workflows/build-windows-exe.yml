@@ -1,0 +1,52 @@
+name: Build Windows service .exe
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'windows-service/**'
+      - '.github/workflows/build-windows-exe.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows-service/LinkSuite.Service
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # Self-contained + single-file: the result runs on a PC with no .NET
+      # runtime installed, which is the point of handing someone a plain
+      # .exe rather than a "dotnet run" project.
+      - name: Publish
+        run: >
+          dotnet publish -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -o publish
+
+      - name: List publish output
+        run: dir publish
+        shell: pwsh
+
+      - name: Zip publish output
+        run: Compress-Archive -Path publish\* -DestinationPath LinkSuite-Service-win-x64.zip
+        shell: pwsh
+
+      - name: Publish release with the exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          TAG="windows-service-build-${{ github.run_number }}"
+          gh release create "$TAG" \
+            LinkSuite-Service-win-x64.zip \
+            publish/LinkSuite.Service.exe \
+            --title "LinkSuite Windows service build $TAG" \
+            --notes "Automated build from commit ${{ github.sha }}. Run LinkSuite.Service.exe directly, or unzip LinkSuite-Service-win-x64.zip and run it from there." \
+            || true
