@@ -2,6 +2,7 @@ using LinkSuite.Service.Core;
 using LinkSuite.Service.Plugins;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using System.Text.Json;
+using System.Diagnostics;
 
 // Run with --self-test to verify, against the REAL compiled serializer (not
 // a hand-written mock), that outgoing wire protocol JSON uses the lowercase
@@ -81,6 +82,30 @@ if (!createdNew)
     return;
 }
 
+// Registers this exe to relaunch at the user's next login, the same
+// mechanism ordinary tray apps (Discord, Dropbox, etc.) use - a value under
+// HKCU\...\Run pointing at this exe's own current path. This is
+// per-user and requires no elevation, unlike a true "run before any login,
+// as SYSTEM" boot service would. It's re-written on every launch so a
+// moved/renamed exe (e.g. after an update) keeps the entry accurate rather
+// than pointing at a stale path.
+try
+{
+    using var runKey = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
+        @"Software\Microsoft\Windows\CurrentVersion\Run");
+    var exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
+    if (exePath != null)
+    {
+        runKey?.SetValue("LinkSuiteCompanionService", $"\"{exePath}\"");
+    }
+}
+catch
+{
+    // Non-fatal - the app still runs fine this session even if the
+    // registry write fails (e.g. a locked-down policy); it just won't
+    // auto-start next time.
+}
+
 var builder = Host.CreateApplicationBuilder(args);
 
 // Without this, an exception thrown inside a BackgroundService's
@@ -114,6 +139,8 @@ builder.Services.AddSingleton<RdpLaunchPlugin>();
 builder.Services.AddSingleton<ScreenshotPlugin>();
 builder.Services.AddSingleton<MeetingLinkPlugin>();
 builder.Services.AddSingleton<TerminalPlugin>();
+builder.Services.AddSingleton<PowerPlugin>();
+builder.Services.AddSingleton<BrightnessPlugin>();
 builder.Services.AddHostedService<TrayIconHost>();      // visible tray icon + "Approve device" UI
 builder.Services.AddHostedService<DiscoveryBroadcaster>(); // LAN UDP advertise
 builder.Services.AddHostedService<LinkServerHost>();     // TLS TCP server + plugin dispatch
@@ -133,6 +160,8 @@ registry.Register(host.Services.GetRequiredService<RdpLaunchPlugin>());
 registry.Register(host.Services.GetRequiredService<ScreenshotPlugin>());
 registry.Register(host.Services.GetRequiredService<MeetingLinkPlugin>());
 registry.Register(host.Services.GetRequiredService<TerminalPlugin>());
+registry.Register(host.Services.GetRequiredService<PowerPlugin>());
+registry.Register(host.Services.GetRequiredService<BrightnessPlugin>());
 
 try
 {

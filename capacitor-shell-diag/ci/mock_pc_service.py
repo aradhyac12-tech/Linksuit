@@ -258,6 +258,44 @@ def handle(conn):
                 f.flush()
                 print(f"MOCKPC SENT terminal.result for command={command!r}", flush=True)
 
+            elif msg["type"] == "brightness.get":
+                resp = {
+                    "type": "brightness.result",
+                    "id": str(uuid.uuid4()),
+                    "ts": int(time.time() * 1000),
+                    "payload": {"ok": True, "level": 42, "error": None},
+                }
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT brightness.result (get)", flush=True)
+
+            elif msg["type"] == "brightness.set":
+                level = msg.get("payload", {}).get("level", 0)
+                resp = {
+                    "type": "brightness.result",
+                    "id": str(uuid.uuid4()),
+                    "ts": int(time.time() * 1000),
+                    "payload": {"ok": True, "level": level, "error": None},
+                }
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT brightness.result (set {level})", flush=True)
+
+            elif msg["type"] in ("power.sleep", "power.hibernate", "power.restart", "power.shutdown", "power.cancel"):
+                resp = {
+                    "type": "power.result",
+                    "id": str(uuid.uuid4()),
+                    "ts": int(time.time() * 1000),
+                    # Real PowerPlugin.cs actually sleeps/restarts/shuts down the
+                    # machine after acking - obviously not reproducible against a
+                    # mock, so this only verifies the command reaches the PC and
+                    # the ack reaches back, same spirit as terminal.exec above.
+                    "payload": {"ok": True},
+                }
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT power.result for {msg['type']}", flush=True)
+
             elif msg["type"] == "screenshot.request":
                 resp = {
                     "type": "screenshot.result",

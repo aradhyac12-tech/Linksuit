@@ -84,6 +84,8 @@ class LinkSuitePlugin : Plugin() {
     private var pendingMeetingCall: PluginCall? = null
     private var pendingStatsCall: PluginCall? = null
     private var pendingTerminalCall: PluginCall? = null
+    private var pendingBrightnessCall: PluginCall? = null
+    private var pendingPowerCall: PluginCall? = null
 
     // Webcam viewer and mic playback: ported from the native app's
     // WebcamActivity/MicActivity, which each open their own StreamClient on
@@ -294,6 +296,8 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("meeting") { envelope -> handleMeetingEnvelope(envelope) }
         client.onMessage("stats") { envelope -> handleStatsEnvelope(envelope) }
         client.onMessage("terminal") { envelope -> handleTerminalEnvelope(envelope) }
+        client.onMessage("brightness") { envelope -> handleBrightnessEnvelope(envelope) }
+        client.onMessage("power") { envelope -> handlePowerEnvelope(envelope) }
         client.connect()
         peerClient = client
         return true
@@ -308,6 +312,8 @@ class LinkSuitePlugin : Plugin() {
         pendingMeetingCall = null
         pendingStatsCall = null
         pendingTerminalCall = null
+        pendingBrightnessCall = null
+        pendingPowerCall = null
         peerClient?.disconnect()
         peerClient = null
         call.resolve()
@@ -794,6 +800,79 @@ class LinkSuitePlugin : Plugin() {
         }
         pendingStatsCall = call
         client.send("stats.request", JSONObject())
+    }
+
+    // Brightness: the PC side only controls a WMI-visible display (the
+    // built-in panel on a laptop, typically) - a desktop with only external
+    // monitors has nothing WMI can reach, so `ok:false` with an explanatory
+    // `error` is an expected, non-exceptional outcome here, not a bug.
+    @PluginMethod
+    fun getBrightness(call: PluginCall) {
+        val client = peerClient
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        pendingBrightnessCall = call
+        client.send("brightness.get", JSONObject())
+    }
+
+    @PluginMethod
+    fun setBrightness(call: PluginCall) {
+        val client = peerClient
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        val level = call.getInt("level")
+        if (level == null) {
+            call.reject("level (0-100) is required")
+            return
+        }
+        pendingBrightnessCall = call
+        client.send("brightness.set", JSONObject().put("level", level.coerceIn(0, 100)))
+    }
+
+    private fun handleBrightnessEnvelope(envelope: JSONObject) {
+        if (envelope.getString("type") != "brightness.result") return
+        val call = pendingBrightnessCall ?: return
+        pendingBrightnessCall = null
+        val payload = envelope.getJSONObject("payload")
+        val ret = JSObject()
+        ret.put("ok", payload.optBoolean("ok", false))
+        ret.put("level", payload.optInt("level", 0))
+        if (!payload.isNull("error")) ret.put("error", payload.optString("error"))
+        call.resolve(ret)
+    }
+
+    // Power: sleep/hibernate/restart/shutdown. The PC acks BEFORE acting on
+    // restart/shutdown (it has to - the process and its TCP connection are
+    // about to go away), so a resolved call here means "the PC accepted the
+    // command", not "the PC has finished doing it".
+    private fun sendPowerCommand(call: PluginCall, type: String) {
+        val client = peerClient
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        pendingPowerCall = call
+        client.send(type, JSONObject())
+    }
+
+    @PluginMethod fun sleepPc(call: PluginCall) = sendPowerCommand(call, "power.sleep")
+    @PluginMethod fun hibernatePc(call: PluginCall) = sendPowerCommand(call, "power.hibernate")
+    @PluginMethod fun restartPc(call: PluginCall) = sendPowerCommand(call, "power.restart")
+    @PluginMethod fun shutdownPc(call: PluginCall) = sendPowerCommand(call, "power.shutdown")
+    @PluginMethod fun cancelPcShutdown(call: PluginCall) = sendPowerCommand(call, "power.cancel")
+
+    private fun handlePowerEnvelope(envelope: JSONObject) {
+        if (envelope.getString("type") != "power.result") return
+        val call = pendingPowerCall ?: return
+        pendingPowerCall = null
+        val payload = envelope.getJSONObject("payload")
+        val ret = JSObject()
+        ret.put("ok", payload.optBoolean("ok", false))
+        call.resolve(ret)
     }
 
     private fun handleStatsEnvelope(envelope: JSONObject) {

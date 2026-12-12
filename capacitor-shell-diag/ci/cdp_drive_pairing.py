@@ -396,6 +396,42 @@ def main():
         sys.exit(1)
     print("REMOTE TERMINAL (command sent, PC's output returned) CONFIRMED", flush=True)
 
+    # 16. Brightness get/set round trip.
+    bright_get = eval_js(
+        "Capacitor.Plugins.LinkSuite.getBrightness().then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    bg_value = bright_get.get("result", {}).get("result", {}).get("value", "")
+    print("BRIGHTNESS GET RESULT:", bg_value, flush=True)
+    if '"ok":true' not in bg_value or '"level":42' not in bg_value:
+        print(f"FAILED: brightness get did not match: {bg_value!r}", flush=True)
+        sys.exit(1)
+    bright_set = eval_js(
+        "Capacitor.Plugins.LinkSuite.setBrightness({level:77}).then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    bs_value = bright_set.get("result", {}).get("result", {}).get("value", "")
+    print("BRIGHTNESS SET RESULT:", bs_value, flush=True)
+    if '"ok":true' not in bs_value or '"level":77' not in bs_value:
+        print(f"FAILED: brightness set did not match: {bs_value!r}", flush=True)
+        sys.exit(1)
+    print("BRIGHTNESS GET/SET ROUND TRIP CONFIRMED", flush=True)
+
+    # 17. Power commands: just confirm each one reaches the PC and the ack
+    # comes back - the mock can't actually sleep/restart/shut down a machine,
+    # so this verifies the plumbing, not PowerPlugin.cs's real Windows calls.
+    for method in ["sleepPc", "hibernatePc", "restartPc", "shutdownPc", "cancelPcShutdown"]:
+        power_resp = eval_js(
+            f"Capacitor.Plugins.LinkSuite.{method}().then(r => JSON.stringify(r))",
+            await_promise=True,
+        )
+        pw_value = power_resp.get("result", {}).get("result", {}).get("value", "")
+        print(f"POWER ({method}) RESULT:", pw_value, flush=True)
+        if '"ok":true' not in pw_value:
+            print(f"FAILED: {method} did not come back ok: {pw_value!r}", flush=True)
+            sys.exit(1)
+    print("POWER COMMANDS (sleep/hibernate/cancel) ACKED CONFIRMED", flush=True)
+
 
 if __name__ == "__main__":
     main()

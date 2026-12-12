@@ -322,5 +322,55 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
+  var brightnessSlider = document.getElementById("brightnessSlider");
+  var brightnessValue = document.getElementById("brightnessValue");
+  var brightnessStatus = document.getElementById("brightnessStatus");
+  LinkSuite.getBrightness().then(function (res) {
+    if (res.ok) {
+      brightnessSlider.value = res.level;
+      brightnessValue.textContent = res.level + "%";
+    } else {
+      brightnessStatus.textContent = res.error || "Brightness isn't controllable on this PC.";
+    }
+  }).catch(function () { /* not connected yet - leave the slider at its default */ });
+  brightnessSlider.addEventListener("input", function () {
+    brightnessValue.textContent = brightnessSlider.value + "%";
+  });
+  brightnessSlider.addEventListener("change", function () {
+    var level = parseInt(brightnessSlider.value, 10);
+    LinkSuite.setBrightness({ level: level }).then(function (res) {
+      brightnessStatus.textContent = res.ok ? "" : (res.error || "Couldn't set brightness.");
+    }).catch(function (err) {
+      brightnessStatus.textContent = err.message || "Couldn't set brightness.";
+    });
+  });
+
+  var powerStatus = document.getElementById("powerStatus");
+  function sendPower(methodName, confirmMessage, actionLabel) {
+    if (confirmMessage && !window.confirm(confirmMessage)) return;
+    powerStatus.textContent = "";
+    logLine(actionLabel + " the PC...");
+    LinkSuite[methodName]().then(function (res) {
+      powerStatus.textContent = res.ok ? actionLabel + " command sent." : "PC did not accept the command.";
+    }).catch(function (err) {
+      powerStatus.textContent = err.message || ("Couldn't " + actionLabel.toLowerCase() + " the PC.");
+    });
+  }
+  document.getElementById("sleepBtn").addEventListener("click", function () {
+    sendPower("sleepPc", null, "Sleep");
+  });
+  document.getElementById("hibernateBtn").addEventListener("click", function () {
+    sendPower("hibernatePc", null, "Hibernate");
+  });
+  document.getElementById("restartBtn").addEventListener("click", function () {
+    sendPower("restartPc", "Restart the PC? It will reboot in about 5 seconds.", "Restart");
+  });
+  document.getElementById("shutdownBtn").addEventListener("click", function () {
+    sendPower("shutdownPc", "Shut down the PC? It will power off in about 5 seconds.", "Shut down");
+  });
+  document.getElementById("cancelShutdownBtn").addEventListener("click", function () {
+    sendPower("cancelPcShutdown", null, "Cancel pending restart/shutdown on");
+  });
+
   refreshPairedState();
 });

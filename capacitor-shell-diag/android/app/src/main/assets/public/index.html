@@ -108,6 +108,31 @@
     </section>
 
     <section class="card">
+      <h2>Brightness</h2>
+      <p class="hint">Controls the built-in display's brightness. Desktops with only external monitors usually can't be controlled this way.</p>
+      <div class="row">
+        <input id="brightnessSlider" type="range" min="0" max="100" value="50" />
+        <span id="brightnessValue">50%</span>
+      </div>
+      <p class="hint" id="brightnessStatus"></p>
+    </section>
+
+    <section class="card">
+      <h2>Power</h2>
+      <div class="row">
+        <button id="sleepBtn">Sleep</button>
+        <button id="hibernateBtn">Hibernate</button>
+      </div>
+      <div class="row">
+        <button id="restartBtn" class="danger">Restart</button>
+        <button id="shutdownBtn" class="danger">Shut down</button>
+      </div>
+      <p class="hint">Restart/shut down give the PC a 5-second grace period - tap below to cancel if sent by mistake.</p>
+      <button id="cancelShutdownBtn" class="secondary">Cancel pending restart/shutdown</button>
+      <p class="hint" id="powerStatus"></p>
+    </section>
+
+    <section class="card">
       <h2>PC system stats</h2>
       <div class="row">
         <button id="statsBtn">Start watching</button>
