@@ -47,7 +47,7 @@ jobs:
           # screenOrientation="portrait" is resource value 0x1; landscape (zxing's
           # own default, and the bug reported) is 0x0. Fail loudly if the app
           # module's override in AndroidManifest.xml didn't win the merge.
-          if ! echo "$BLOCK" | grep -q 'screenOrientation(0x0101001e)=0x1'; then
+          if ! echo "$BLOCK" | grep -q 'screenOrientation(0x0101001e)=(type 0x10)0x1'; then
             echo "::error::CaptureActivity is not locked to portrait in the built APK - the manifest override did not take effect."
             exit 1
           fi
