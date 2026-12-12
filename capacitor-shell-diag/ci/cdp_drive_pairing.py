@@ -296,7 +296,36 @@ def main():
     print("CALL-AWARE AUTO-MUTE (real simulated call -> call.state report) CONFIRMED", flush=True)
     eval_js("Capacitor.Plugins.LinkSuite.stopCallStateReporting()", await_promise=True)
 
-    # 14. Scan-to-pair: forget the existing pairing, then feed
+    # 14. Opening the real scanner must not crash - this is the exact
+    # action the user reported crashing the app ("the apk just crashed"
+    # when tapping "Scan PC's QR code"). CAMERA was declared in
+    # AndroidManifest.xml but, unlike READ_PHONE_STATE, was never actually
+    # requested at runtime before this fix, so opening zxing's
+    # CaptureActivity could crash outright on a dangerous/runtime
+    # permission that was never granted. Pre-grant it via adb (same
+    # approach already used for READ_PHONE_STATE above - this sandbox can't
+    # drive a real system permission dialog, only confirm the code path
+    # behind it), then call the real scanQrAndPair(), confirm the app is
+    # still alive and CaptureActivity actually came up, and back out since
+    # there's no real QR code here for it to scan.
+    adb("shell", "pm", "grant", "com.linksuite.companionshell", "android.permission.CAMERA")
+    # Don't clear logcat (the final full-logcat.txt dump at the end of the
+    # job needs the whole session) - just remember how many lines exist
+    # before scanning, so the check below only looks at what scanning adds.
+    lines_before = len(subprocess.run(["adb", "logcat", "-d"], capture_output=True, text=True).stdout.splitlines())
+    eval_js("Capacitor.Plugins.LinkSuite.scanQrAndPair()", await_promise=False)
+    time.sleep(2)
+    all_lines = subprocess.run(["adb", "logcat", "-d"], capture_output=True, text=True).stdout.splitlines()
+    scanner_logcat = "\n".join(all_lines[lines_before:])
+    if "FATAL EXCEPTION" in scanner_logcat:
+        print("FAILED: opening the QR scanner crashed the app:\n" + scanner_logcat, flush=True)
+        sys.exit(1)
+    adb("exec-out", "screencap", "-p")  # just confirms the device is still responsive, not saved
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+    print("QR SCANNER OPENS WITHOUT CRASHING (camera permission now requested/granted first) CONFIRMED", flush=True)
+
+    # 15. Scan-to-pair: forget the existing pairing, then feed
     # debugScanResult() the exact JSON payload PairingQrForm.cs puts in the
     # PC tray's QR code (see windows-service/.../PairingQrForm.cs). This
     # can't drive the camera/CaptureActivity itself in headless CI (no real

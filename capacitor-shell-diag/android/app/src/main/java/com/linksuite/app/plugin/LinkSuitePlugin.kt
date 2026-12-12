@@ -53,7 +53,16 @@ import java.util.UUID
 @CapacitorPlugin(
     name = "LinkSuite",
     permissions = [
-        Permission(strings = [Manifest.permission.READ_PHONE_STATE], alias = "phoneState")
+        Permission(strings = [Manifest.permission.READ_PHONE_STATE], alias = "phoneState"),
+        // CAMERA is declared in AndroidManifest.xml, but that alone only lets
+        // the OS install the app with the permission available to request -
+        // it is a dangerous/runtime permission on Android 6+, and nothing
+        // was ever requesting it before opening the QR scanner. zxing's
+        // CaptureActivity does not request camera permission itself; it
+        // assumes the host app already has it and lets the camera-open
+        // failure crash out otherwise, which is exactly the reported crash
+        // on tapping "Scan PC's QR code".
+        Permission(strings = [Manifest.permission.CAMERA], alias = "camera")
     ]
 )
 class LinkSuitePlugin : Plugin() {
@@ -137,6 +146,23 @@ class LinkSuitePlugin : Plugin() {
     // this just gives the scan flow the same end-to-end automatic behavior.
     @PluginMethod
     fun scanQrAndPair(call: PluginCall) {
+        if (getPermissionState("camera") != com.getcapacitor.PermissionState.GRANTED) {
+            requestPermissionForAlias("camera", call, "onCameraPermissionResult")
+            return
+        }
+        launchQrScanner(call)
+    }
+
+    @PermissionCallback
+    private fun onCameraPermissionResult(call: PluginCall) {
+        if (getPermissionState("camera") != com.getcapacitor.PermissionState.GRANTED) {
+            call.reject("Camera permission is required to scan the PC's QR code")
+            return
+        }
+        launchQrScanner(call)
+    }
+
+    private fun launchQrScanner(call: PluginCall) {
         val integrator = com.google.zxing.integration.android.IntentIntegrator(activity)
         integrator.setCaptureActivity(com.journeyapps.barcodescanner.CaptureActivity::class.java)
         integrator.setOrientationLocked(false)

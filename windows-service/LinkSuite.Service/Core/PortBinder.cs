@@ -17,6 +17,14 @@ public static class PortBinder
     public static TcpListener StartTcp(int port, string label)
     {
         var listener = new TcpListener(IPAddress.Any, port);
+        // A socket from a previous run that was killed (Task Manager "End
+        // Task", a crash, etc.) rather than shut down gracefully can sit in
+        // TIME_WAIT for a couple of minutes, during which a fresh bind to
+        // the same port fails even though no process owns it anymore -
+        // exactly the "port already in use, but nothing in Task Manager"
+        // case reported while testing this repeatedly. ReuseAddress lets a
+        // new bind proceed past a lingering TIME_WAIT socket.
+        listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
         try
         {
             listener.Start();
