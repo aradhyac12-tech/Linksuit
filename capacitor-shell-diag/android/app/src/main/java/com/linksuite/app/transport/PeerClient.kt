@@ -22,6 +22,13 @@ import javax.net.ssl.X509TrustManager
  * it reconnects on its own with backoff, forever, until [disconnect] is called or the PC says it no
  * longer recognises this phone ("auth.reject").
  *
+ * The live instance is a process-wide singleton (see [Companion.getShared]) owned by
+ * LinkSuiteConnectionService, a foreground service that keeps it - and this class's own
+ * `runForever` reconnect loop - running for as long as the phone is paired, independent of whether
+ * LinkSuite Companion's UI (the Capacitor Activity/Plugin) is open at all. The plugin just attaches
+ * its UI-facing onMessage/onStateChanged callbacks to whichever shared instance is currently live;
+ * closing the app detaches the UI, not the connection.
+ *
  * Certificate pinning is enforced against the fingerprint captured during pairing.
  */
 class PeerClient(private val context: Context) {
@@ -47,6 +54,18 @@ class PeerClient(private val context: Context) {
 
     val isConnected: Boolean get() = state == State.CONNECTED
 
+    // Set once connect() has actually launched the reconnect loop, so a second connect() call on an
+    // already-running shared instance (see companion object below) doesn't start a duplicate loop
+    // fighting over the same socket/writer fields.
+    @Volatile private var started = false
+    val isRunning: Boolean get() = started && !stopped
+
+    // Secondary subscribers to state changes (LinkSuiteConnectionService uses this to drive its
+    // persistent notification) that don't disturb the single onStateChanged slot the UI plugin uses.
+    private val stateListeners = java.util.concurrent.CopyOnWriteArrayList<(State) -> Unit>()
+    fun addStateListener(listener: (State) -> Unit) { stateListeners.add(listener) }
+    fun removeStateListener(listener: (State) -> Unit) { stateListeners.remove(listener) }
+
     fun onMessage(typePrefix: String, handler: (JSONObject) -> Unit) {
         pluginHandlers[typePrefix] = handler
     }
@@ -55,9 +74,38 @@ class PeerClient(private val context: Context) {
     private var netCallback: android.net.ConnectivityManager.NetworkCallback? = null
 
     fun connect() {
+        if (started) { stopped = false; return } // already running (or the UI reattached to a shared,
+        // live instance) - nothing to (re)start, and launching a second runForever would race the
+        // first one over the same socket.
+        started = true
         stopped = false
         registerNetworkCallback()
         scope.launch { runForever() }
+    }
+
+    companion object {
+        // The live connection, shared across Activity/Plugin instances so backgrounding or recreating
+        // the app's Activity doesn't tear down and rebuild the TLS session - LinkSuiteConnectionService
+        // keeps this instance (and its own coroutine scope, which isn't tied to any Activity) running
+        // for as long as the phone is paired, independent of whether the app's UI is open at all.
+        @Volatile private var shared: PeerClient? = null
+
+        @Synchronized
+        fun getShared(context: Context): PeerClient {
+            val existing = shared
+            if (existing != null && existing.state != State.STOPPED && existing.state != State.REVOKED) {
+                return existing
+            }
+            val fresh = PeerClient(context.applicationContext)
+            shared = fresh
+            return fresh
+        }
+
+        /** Call when unpairing or explicitly disconnecting - the next getShared() starts clean. */
+        @Synchronized
+        fun clearShared() {
+            shared = null
+        }
     }
 
     private fun registerNetworkCallback() {
@@ -84,6 +132,7 @@ class PeerClient(private val context: Context) {
         if (state == newState) return
         state = newState
         try { onStateChanged?.invoke(newState) } catch (_: Exception) {}
+        stateListeners.forEach { listener -> try { listener(newState) } catch (_: Exception) {} }
     }
 
     private suspend fun runForever() {
@@ -261,6 +310,7 @@ class PeerClient(private val context: Context) {
 
     fun disconnect() {
         stopped = true
+        started = false
         unregisterNetworkCallback()
         scope.cancel()
         runCatching { socket?.close() }

@@ -47,9 +47,11 @@ import java.util.UUID
  * `clipboard.*` envelopes.
  *
  * Pairing is permanent (certificate pin + a never-expiring auth token stored on
- * pairing) and the connection reconnects automatically whenever it drops. It still
- * lives only as long as this plugin/Activity process does - it is not wrapped in a
- * foreground Service - so the link is up while LinkSuite Companion is running.
+ * pairing) and the connection reconnects automatically whenever it drops. The actual
+ * socket lives in a PeerClient singleton owned by LinkSuiteConnectionService, a foreground
+ * service - so the link stays up (and keeps reconnecting on its own) whether or not this
+ * plugin's Activity/UI is open. beginConnect() just (re)attaches this plugin's own
+ * onMessage/onStateChanged callbacks to whichever shared PeerClient instance is live.
  */
 @CapacitorPlugin(
     name = "LinkSuite",
@@ -379,6 +381,8 @@ class LinkSuitePlugin : Plugin() {
     @PluginMethod
     fun forget(call: PluginCall) {
         peerClient?.disconnect()
+        PeerClient.clearShared()
+        com.linksuite.app.transport.LinkSuiteConnectionService.stop(context)
         peerClient = null
         PairingStore(context).clear()
         call.resolve()
@@ -402,8 +406,15 @@ class LinkSuitePlugin : Plugin() {
     // paired successfully.
     private fun beginConnect(): Boolean {
         val peer = PairingStore(context).getPairedPeer() ?: return false
-        peerClient?.disconnect() // never leave two reconnect loops running
-        val client = PeerClient(context)
+        // Start (or confirm already-running) the foreground service that keeps this connection
+        // alive independent of the app's own process lifetime, then attach to whichever PeerClient
+        // instance it's using - a live one if the app was just reopened and the connection never
+        // actually dropped, or a fresh one on first connect. Either way, this is no longer "always
+        // make a new client and disconnect the old one": the old client (if any) might BE the live,
+        // already-connected session, and disconnecting it on every beginConnect() call is exactly
+        // the behavior that made reopening the app always start a reconnect from scratch.
+        com.linksuite.app.transport.LinkSuiteConnectionService.start(context)
+        val client = PeerClient.getShared(context)
         client.onStateChanged = { st ->
             val data = JSObject()
             data.put("state", st.name.lowercase())
@@ -433,8 +444,18 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("apps") { envelope -> handleAppsOrServicesEnvelope(envelope) }
         client.onMessage("services") { envelope -> handleAppsOrServicesEnvelope(envelope) }
         client.onMessage("display") { envelope -> handleDisplayEnvelope(envelope) }
-        client.connect()
+        val wasAlreadyConnected = client.isConnected
+        client.connect() // no-op if client.isRunning already - avoids racing a second reconnect loop
         peerClient = client
+        if (wasAlreadyConnected) {
+            // The shared client never dropped while the app was closed - onStateChanged above only
+            // fires on a *change*, so without this the UI would sit on "connecting" forever even
+            // though the link has been up the whole time.
+            val data = JSObject()
+            data.put("state", PeerClient.State.CONNECTED.name.lowercase())
+            data.put("linkType", client.linkType)
+            notifyListeners("connectionState", data)
+        }
         return true
     }
 
@@ -990,6 +1011,10 @@ class LinkSuitePlugin : Plugin() {
         pendingStatsCall = null
         pendingTerminalCall = null
         peerClient?.disconnect()
+        // An explicit disconnect (unlike just closing the app) means the user wants the link down,
+        // not silently kept alive and reconnected a second later by the background service.
+        PeerClient.clearShared()
+        com.linksuite.app.transport.LinkSuiteConnectionService.stop(context)
         peerClient = null
         call.resolve()
     }

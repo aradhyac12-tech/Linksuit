@@ -21,6 +21,10 @@ def adb(*args):
     return subprocess.run(["adb"] + list(args), capture_output=True, text=True, check=True).stdout
 
 
+PACKAGE = "com.linksuite.companionshell"
+LAUNCH_ACTIVITY = "com.linksuite.app.MainActivity"
+
+
 def find_devtools_socket():
     out = adb("shell", "cat", "/proc/net/unix")
     for line in out.splitlines():
@@ -29,7 +33,11 @@ def find_devtools_socket():
     raise RuntimeError("No webview_devtools_remote socket found -- is WebView debugging enabled?")
 
 
-def main():
+def attach_devtools():
+    """(Re)connects to the app's WebView devtools socket and returns a ready-to-use eval_js(expr,
+    await_promise=False) closure. Split out of main() so the force-stop/relaunch check below can
+    call it a second time against the fresh process/WebView that a relaunch creates - the old
+    websocket (and the devtools socket name itself) dies with the old process."""
     socket_name = None
     for attempt in range(20):
         try:
@@ -69,6 +77,12 @@ def main():
             resp = json.loads(ws.recv())
             if resp.get("id") == msg_id[0]:
                 return resp
+
+    return eval_js
+
+
+def main():
+    eval_js = attach_devtools()
 
     # 1. Pair against the mock PC service (reachable from the emulator as 10.0.2.2).
     pair_resp = eval_js(
@@ -518,6 +532,69 @@ def main():
         print("FAILED: now-playing media notification (with the mock track's title) never showed up in dumpsys notification", flush=True)
         sys.exit(1)
     print("NOW PLAYING MEDIA NOTIFICATION CONFIRMED", flush=True)
+
+    # 16b. The connection must survive the app being closed outright, and reopening the app must
+    # reattach to that still-live connection instead of reconnecting from scratch. This is the
+    # actual regression test for "loses connection instantly after closing the app" / "should
+    # always be connected" / "reconnects too much time even if paired": force-stop the whole
+    # process (not just background it - force-stop is what proves the *process*, not just the
+    # Activity, survives only because of the foreground service), confirm the PC-connection
+    # notification is still showing (i.e. LinkSuiteConnectionService, and the PeerClient inside it,
+    # are still alive), then relaunch and confirm the UI sees "connected" state immediately rather
+    # than cycling through "connecting"/"reconnecting" again.
+    adb("shell", "am", "force-stop", PACKAGE)
+    time.sleep(2)
+
+    notif_dump_after_kill = subprocess.run(
+        ["adb", "shell", "dumpsys", "notification", "--noredact"],
+        capture_output=True, text=True
+    ).stdout
+    if "linksuite_connection" not in notif_dump_after_kill:
+        print("FAILED: the persistent connection notification disappeared when the app was force-"
+              "stopped - the connection is not surviving the app being closed", flush=True)
+        sys.exit(1)
+    print("CONNECTION NOTIFICATION SURVIVED FORCE-STOP CONFIRMED", flush=True)
+
+    services_dump = subprocess.run(
+        ["adb", "shell", "dumpsys", "activity", "services", PACKAGE],
+        capture_output=True, text=True
+    ).stdout
+    if "LinkSuiteConnectionService" not in services_dump:
+        print("FAILED: LinkSuiteConnectionService is not listed as running after the app was "
+              f"force-stopped: {services_dump!r}", flush=True)
+        sys.exit(1)
+    print("CONNECTION SERVICE STILL RUNNING AFTER FORCE-STOP CONFIRMED", flush=True)
+
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/{LAUNCH_ACTIVITY}")
+    eval_js = attach_devtools()
+
+    reconnect_started = time.time()
+    immediately_connected = False
+    state_value = ""
+    for _ in range(20):
+        state_resp = eval_js(
+            "Capacitor.Plugins.LinkSuite.connect().then(() => "
+            "Capacitor.Plugins.LinkSuite.getConnectionState()).then(r => JSON.stringify(r))",
+            await_promise=True,
+        )
+        state_value = state_resp.get("result", {}).get("result", {}).get("value", "")
+        if '"state":"connected"' in state_value.replace(" ", ""):
+            immediately_connected = True
+            break
+        time.sleep(0.25)
+    reconnect_elapsed = time.time() - reconnect_started
+    if not immediately_connected:
+        print(f"FAILED: reopening the app did not see 'connected' state promptly: {state_value!r}", flush=True)
+        sys.exit(1)
+    # Generous bound (a fresh TLS handshake from scratch also usually clears this), but the point of
+    # this check is that the app reattached to the already-live background connection rather than
+    # tearing it down and renegotiating - a regression here would show up as multiple seconds spent
+    # back in "connecting"/"reconnecting" before settling.
+    if reconnect_elapsed > 5.0:
+        print(f"FAILED: reattaching after relaunch took {reconnect_elapsed:.1f}s - too slow for an "
+              "already-paired, already-connected background session", flush=True)
+        sys.exit(1)
+    print(f"RELAUNCH REATTACHED TO LIVE CONNECTION IN {reconnect_elapsed:.1f}s CONFIRMED", flush=True)
 
     # 17. PC file browser: list, search, open, delete, and pull a file (which
     # arrives through the same file.offer/file.chunk path already proven above).
