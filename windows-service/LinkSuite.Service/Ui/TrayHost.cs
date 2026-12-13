@@ -69,6 +69,11 @@ internal sealed class TrayHost : IDisposable
         _menu.Items.Add("Pair new device...", null, (_, _) => ShowPairingForm());
         _menu.Items.Add("Run connection diagnostic", null, async (_, _) =>
             MessageBox.Show(await Diagnostics.RunAsync(), "LinkSuite diagnostic (copied to clipboard)"));
+        _menu.Items.Add("Remote connection (TURN server)...", null, (_, _) =>
+        {
+            using var form = new TurnSettingsForm();
+            form.ShowDialog();
+        });
 
         var devices = Services.Devices.List();
         var paired = new ToolStripMenuItem($"Paired devices ({devices.Count})");

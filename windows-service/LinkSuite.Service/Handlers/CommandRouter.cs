@@ -372,7 +372,12 @@ internal sealed class CommandRouter
 
     // ---------------------------------------------------------------- files (PC -> phone, browser-initiated)
 
-    private const int DownloadChunkBytes = 64 * 1024; // matches the phone's own outbound chunk size
+    // 256 KB: matches the phone's own outbound chunk size (sendFileChunks in LinkSuitePlugin.kt). Bumped
+    // up from 64 KB - on the common case (phone+PC on the same LAN, direct TLS socket) a quarter of the
+    // old chunk count means a quarter of the per-chunk JSON/base64 overhead, which was the actual transfer
+    // bottleneck, not the raw TCP throughput. The 4 MB line-length cap in PeerServer's envelope loop leaves
+    // comfortable headroom (a 256 KB chunk is ~342 KB once base64-encoded).
+    private const int DownloadChunkBytes = 256 * 1024;
 
     /// <summary>
     /// Phone picked a file in the browser and asked for it. Reuses the same file.offer/file.chunk

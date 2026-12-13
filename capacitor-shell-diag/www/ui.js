@@ -23,10 +23,23 @@
     while (log.children.length > 200) log.removeChild(log.lastChild);
   }).observe(log, { childList: true });
 
+  // Purely decorative icons keyed off the same title map, applied via a data attribute (never the
+  // text node), so the byTitle/tab-matching logic above and the nav's b.textContent equality check
+  // below both keep working exactly as before.
+  var iconByTitle = {
+    "Clipboard sync": "📋", "Files": "📁", "Browse PC files": "🗂️", "PC screenshot": "🖼️",
+    "PC webcam": "🎥", "PC microphone": "🎙️", "Media controls": "🎚️",
+    "Share this phone's screen": "📱", "PC system stats": "📊",
+    "PC apps": "🧩", "PC services": "⚙️",
+    "Terminal": "⌨️", "Connection diagnostic": "🔧",
+    "Open meeting on PC": "🔗", "PC display & power": "🔌"
+  };
   var cards = Array.prototype.slice.call(document.querySelectorAll("section.card"));
   cards.forEach(function (c) {
-    var title = c.querySelector("h2").textContent.trim();
+    var h2 = c.querySelector("h2");
+    var title = h2.textContent.trim();
     c.dataset.tab = c === logCard ? "Logs" : byTitle[title] || "Home";
+    if (iconByTitle[title]) h2.setAttribute("data-icon", iconByTitle[title]);
   });
 
   var offline = document.createElement("p");

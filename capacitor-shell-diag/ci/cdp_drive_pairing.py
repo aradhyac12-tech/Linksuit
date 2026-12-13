@@ -505,6 +505,18 @@ def main():
         sys.exit(1)
     print("FILE BROWSER: DOWNLOAD (PULL) REQUEST CONFIRMED", flush=True)
 
+    # 17b. Lock the PC (the one direction of "screen lock" that can actually work -
+    # see PowerControl.cs for why remote *unlock* is deliberately not implemented).
+    lock_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.powerAction({action:'lock'}).then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    lock_value = lock_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(lock_value, str) or '"ok":true' not in lock_value.replace(" ", ""):
+        print(f"FAILED: power.action lock did not report ok: {lock_resp!r}", flush=True)
+        sys.exit(1)
+    print("POWER ACTION: LOCK CONFIRMED", flush=True)
+
     # 18. PC app + service manager: list running/installed apps and services,
     # and confirm open/end-task/restart round trips for each.
     def check(js_expr, needle, label):

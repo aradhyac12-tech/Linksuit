@@ -234,7 +234,7 @@ def handle(conn):
 
             elif msg["type"] == "power.action":
                 action = msg.get("payload", {}).get("action")
-                ok = action in ("sleep", "hibernate", "restart", "shutdown")
+                ok = action in ("lock", "sleep", "hibernate", "restart", "shutdown")
                 resp = {"type": "power.result", "id": msg.get("id"),   # echo the request id
                         "ts": int(time.time() * 1000),
                         "payload": {"ok": ok, "action": action} if ok

@@ -7,7 +7,7 @@ namespace LinkSuite.Service.Platform;
 
 internal static class PowerControl
 {
-    public static readonly string[] Actions = { "sleep", "hibernate", "restart", "shutdown" };
+    public static readonly string[] Actions = { "lock", "sleep", "hibernate", "restart", "shutdown" };
 
     [DllImport("powrprof.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.U1)]
@@ -15,6 +15,19 @@ internal static class PowerControl
         [MarshalAs(UnmanagedType.U1)] bool hibernate,
         [MarshalAs(UnmanagedType.U1)] bool forceCritical,
         [MarshalAs(UnmanagedType.U1)] bool disableWakeEvent);
+
+    // The one direction that actually works end to end: this calls the same OS entry point as Win+L,
+    // on the interactive desktop, so it needs no special privilege and nothing to inject.
+    // The reverse - unlocking the PC from the phone - is intentionally NOT implemented: the Windows lock
+    // screen runs on a separate "secure desktop" that only Winlogon itself may draw on or send input to,
+    // specifically so that no ordinary process (including this one, even running as admin) can simulate a
+    // password there. The only supported way to add a remote unlock method is to register a custom Windows
+    // Credential Provider - a COM component that plugs into Winlogon itself - which is a much larger, more
+    // security-sensitive component than a companion app feature, and was deliberately not added here rather
+    // than ship something that only partially works or that silently stores/replays the Windows password.
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LockWorkStation();
 
     /// <returns>null if the action can be attempted, otherwise a message for the phone.</returns>
     public static string? Validate(string action)
@@ -31,6 +44,10 @@ internal static class PowerControl
         {
             switch (action)
             {
+                case "lock":
+                    if (!LockWorkStation())
+                        Log.Error($"LockWorkStation failed, Win32 error {Marshal.GetLastWin32Error()}");
+                    break;
                 case "sleep":
                     // false = sleep (not hibernate), false = don't force, false = allow wake events
                     if (!SetSuspendState(false, false, false))

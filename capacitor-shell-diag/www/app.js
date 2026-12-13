@@ -702,6 +702,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // ---- Power ----
   var POWER_TEXT = {
+    lock:      { ask: null,                                      done: "PC locked." },
     sleep:     { ask: "Put the PC to sleep?",                    done: "PC is going to sleep. This phone reconnects when it wakes." },
     hibernate: { ask: "Hibernate the PC?",                       done: "PC is hibernating. This phone reconnects when it is turned back on." },
     restart:   { ask: "Restart the PC? Unsaved work may be lost.", done: "PC is restarting. This phone reconnects when it is back up." },
@@ -710,7 +711,7 @@ document.addEventListener("DOMContentLoaded", function () {
   Array.prototype.forEach.call(document.querySelectorAll("[data-power]"), function (btn) {
     btn.addEventListener("click", function () {
       var action = btn.getAttribute("data-power");
-      if (!window.confirm(POWER_TEXT[action].ask)) return;
+      if (POWER_TEXT[action].ask && !window.confirm(POWER_TEXT[action].ask)) return;
       powerStatus.textContent = "Sending...";
       LinkSuite.powerAction({ action: action }).then(function (res) {
         if (res.ok) {

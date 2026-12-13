@@ -423,7 +423,7 @@ class LinkSuitePlugin : Plugin() {
             return
         }
         val action = call.getString("action")
-        if (action == null || action !in listOf("sleep", "hibernate", "restart", "shutdown")) {
+        if (action == null || action !in listOf("lock", "sleep", "hibernate", "restart", "shutdown")) {
             call.reject("Unknown power action")
             return
         }
@@ -963,7 +963,10 @@ class LinkSuitePlugin : Plugin() {
     }
 
     private fun sendFileChunks(client: PeerClient, transferId: String, name: String, bytes: ByteArray) {
-        val chunkSize = 64 * 1024
+        // 256 KB, up from 64 KB: on the common LAN path this is a direct TCP/TLS socket, so the limiting
+        // factor was per-chunk JSON+base64 overhead (4 chunks' worth of framing per MB), not bandwidth.
+        // Still well inside the PC's 4 MB per-line cap once base64-encoded (~342 KB per chunk).
+        val chunkSize = 256 * 1024
         var offset = 0
         if (bytes.isEmpty()) {
             client.send("file.chunk", JSONObject().put("transferId", transferId).put("data", "").put("final", true))
