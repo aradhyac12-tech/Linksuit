@@ -889,6 +889,18 @@ document.addEventListener("DOMContentLoaded", function () {
     LinkSuite.requestNowPlaying().then(applyNowPlaying).catch(function () { /* fine - PC may not support it */ });
   }
 
+  // Shown once per app run so the file-transfer/now-playing notifications actually appear on
+  // Android 13+ - deliberately tap-triggered, not automatic (see requestNotificationPermission's
+  // own comment for why: the system dialog stealing focus broke clipboard sync when it was tried
+  // automatically during connect).
+  var enableNotificationsBtn = document.getElementById("enableNotificationsBtn");
+  if (LinkSuite.requestNotificationPermission) enableNotificationsBtn.classList.remove("hidden");
+  enableNotificationsBtn.addEventListener("click", function () {
+    LinkSuite.requestNotificationPermission().then(function (res) {
+      if (res.granted) enableNotificationsBtn.classList.add("hidden");
+    }).catch(function () {});
+  });
+
   // ---- Media controls ----
   var mediaStatus = document.getElementById("mediaStatus");
   Array.prototype.forEach.call(document.querySelectorAll("[data-media]"), function (btn) {

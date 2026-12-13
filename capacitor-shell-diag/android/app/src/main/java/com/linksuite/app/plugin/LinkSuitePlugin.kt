@@ -63,7 +63,12 @@ import java.util.UUID
         // assumes the host app already has it and lets the camera-open
         // failure crash out otherwise, which is exactly the reported crash
         // on tapping "Scan PC's QR code".
-        Permission(strings = [Manifest.permission.CAMERA], alias = "camera")
+        Permission(strings = [Manifest.permission.CAMERA], alias = "camera"),
+        // Android 13+ only; requested explicitly from a UI tap (see requestNotificationPermission),
+        // never automatically, since the system dialog steals window focus and that was found to
+        // break clipboard sync (Android 10+ blocks clipboard reads from an unfocused app) when it
+        // was tried during connect().
+        Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "postNotifications")
     ]
 )
 class LinkSuitePlugin : Plugin() {
@@ -79,17 +84,30 @@ class LinkSuitePlugin : Plugin() {
 
     // Android 13+ (API 33) made notifications a dangerous/runtime permission; without it,
     // NotificationManagerCompat.notify() just silently does nothing - no crash, no error, the
-    // file-transfer progress bar and now-playing notification would simply never appear. Fires the
-    // system prompt once on connect; no result callback is wired up because there is nothing to
-    // gate on it - the rest of the app works the same either way, these notifications just won't
-    // show if the user declines.
-    private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val granted = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (granted) return
-        val act = activity ?: return
-        androidx.core.app.ActivityCompat.requestPermissions(act, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9201)
+    // file-transfer progress bar and now-playing notification would simply never appear.
+    //
+    // This is deliberately NOT fired automatically on connect: the system permission dialog takes
+    // window focus away from the app the instant it appears, and Android 10+ blocks clipboard reads
+    // from a backgrounded/unfocused app - popping this mid-connect silently broke clipboard sync
+    // immediately afterward (and would be a jarring surprise for a real user too). Call it from a
+    // real tap instead (see the "Enable notifications" UI), which is also what Android's own
+    // permission-request guidance recommends: ask in response to user action, not automatically.
+    @PluginMethod
+    fun requestNotificationPermission(call: PluginCall) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            call.resolve(JSObject().put("granted", true)) // no runtime permission needed before Android 13
+            return
+        }
+        if (getPermissionState("postNotifications") == com.getcapacitor.PermissionState.GRANTED) {
+            call.resolve(JSObject().put("granted", true))
+            return
+        }
+        requestPermissionForAlias("postNotifications", call, "onNotificationPermissionResult")
+    }
+
+    @PermissionCallback
+    private fun onNotificationPermissionResult(call: PluginCall) {
+        call.resolve(JSObject().put("granted", getPermissionState("postNotifications") == com.getcapacitor.PermissionState.GRANTED))
     }
 
     // Incoming PC -> phone file transfers in progress, keyed by transferId.
@@ -385,7 +403,6 @@ class LinkSuitePlugin : Plugin() {
     private fun beginConnect(): Boolean {
         val peer = PairingStore(context).getPairedPeer() ?: return false
         peerClient?.disconnect() // never leave two reconnect loops running
-        requestNotificationPermissionIfNeeded() // for the file-transfer and now-playing notifications
         val client = PeerClient(context)
         client.onStateChanged = { st ->
             val data = JSObject()
