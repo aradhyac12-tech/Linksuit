@@ -53,6 +53,14 @@ this protocol.
 | `fs.open` / `fs.open.result` | phone→PC / PC→phone | `{ "path": "..." }`; opens with the file's default app (or Explorer for a folder) via `ShellExecute`; PC replies `{ "ok": bool, "error": "..."|null }` |
 | `fs.delete` / `fs.delete.result` | phone→PC / PC→phone | `{ "path": "..." }`; sends to the Recycle Bin (`Microsoft.VisualBasic.FileIO`), not a permanent delete; PC replies `{ "ok": bool, "error": "..."|null }` |
 | `fs.download` / `fs.download.result` | phone→PC / PC→phone | `{ "path": "..." }`; PC replies `{ "ok": bool, "name": "...", "size": N }` then pushes the file through the normal `file.offer`/`file.chunk` sequence (phone accepts it the same as any PC-initiated send) |
+| `apps.list` / `apps.list.result` | phone→PC / PC→phone | lists running processes with a visible window: `{ "ok": bool, "apps": [{pid,name,title}] }` |
+| `apps.installed` / `apps.installed.result` | phone→PC / PC→phone | lists Start Menu shortcuts: `{ "ok": bool, "apps": [{name,path}] }` |
+| `apps.open` / `apps.open.result` | phone→PC / PC→phone | `{ "path": "..." }` (a `.lnk` or exe path); PC replies `{ "ok": bool, "error": "..."|null }` |
+| `apps.endTask` / `apps.endTask.result` | phone→PC / PC→phone | `{ "pid": N }`; kills the process tree; PC replies `{ "ok": bool, "error": "..."|null }` |
+| `apps.restart` / `apps.restart.result` | phone→PC / PC→phone | `{ "pid": N }`; kills it, then relaunches from its own exe path if that could be read before the kill; PC replies `{ "ok": bool, "error": "..."|null }` |
+| `services.list` / `services.list.result` | phone→PC / PC→phone | `{ "ok": bool, "services": [{name,displayName,status}] }` |
+| `services.end` / `services.end.result` | phone→PC / PC→phone | `{ "name": "..." }`; stops the service; PC replies `{ "ok": bool, "error": "..."|null }` |
+| `services.restart` / `services.restart.result` | phone→PC / PC→phone | `{ "name": "..." }`; stop then start; PC replies `{ "ok": bool, "error": "..."|null }` |
 | `rdp.launch` | phone→PC-adjacent | phone generates/opens an `.rdp` shortcut pointed at the PC's RDP port; **no credential is embedded** — Windows' own login prompt appears in the RDP session |
 | `screenshot.request` / `screenshot.result` | phone→PC / PC→phone | one-shot PNG of the PC's full virtual screen, base64 on the control channel (single image, not a stream) |
 | `meeting.open` / `meeting.open.result` | phone→PC | opens a meeting link (Zoom/Teams/web) on the PC **right now**, manually — no scheduling, no unattended join, no simulated mute. Scheme-restricted on the PC side (http/https/zoommtg/msteams only) |

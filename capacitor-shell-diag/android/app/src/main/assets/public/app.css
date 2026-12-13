@@ -244,3 +244,50 @@ select { display: block; width: 100%; margin-top: 5px; padding: 9px; border-radi
   margin: 0;
   font-size: 0.78rem;
 }
+
+/* PC apps / services rows, shared layout with fs-entry + a three-dot menu */
+.mgr-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.88rem;
+  position: relative;
+}
+.mgr-entry:last-child { border-bottom: none; }
+.mgr-entry .mgr-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mgr-entry .mgr-status { color: var(--text-muted); font-size: 0.78rem; white-space: nowrap; }
+.mgr-entry .mgr-dots {
+  width: auto;
+  display: inline-block;
+  padding: 5px 10px;
+  margin: 0;
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.mgr-menu {
+  position: absolute;
+  right: 0;
+  top: 36px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+  z-index: 5;
+  overflow: hidden;
+  min-width: 120px;
+}
+.mgr-menu button {
+  width: 100%;
+  display: block;
+  margin: 0;
+  border-radius: 0;
+  border: none;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  padding: 10px 12px;
+}
+.mgr-menu button.danger { color: var(--danger); }

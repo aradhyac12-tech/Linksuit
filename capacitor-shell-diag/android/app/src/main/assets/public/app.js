@@ -313,6 +313,135 @@ document.addEventListener("DOMContentLoaded", function () {
     }).catch(function (err) { fsStatus.textContent = "Failed: " + (err.message || err); });
   });
 
+  // ---- PC apps + services manager ----
+  // Shared helper: renders a row with a name, optional status text, and a "..." menu of actions.
+  // Each action is {label, danger, confirm, run}. Closes any other open menu first (one at a time).
+  function mgrCloseMenus(exceptMenu) {
+    Array.prototype.forEach.call(document.querySelectorAll(".mgr-menu"), function (m) {
+      if (m !== exceptMenu) m.remove();
+    });
+  }
+  function mgrRenderRow(container, name, statusText, actions) {
+    var row = document.createElement("div");
+    row.className = "mgr-entry";
+    var nameSpan = document.createElement("span");
+    nameSpan.className = "mgr-name";
+    nameSpan.textContent = name;
+    row.appendChild(nameSpan);
+    if (statusText) {
+      var statusSpan = document.createElement("span");
+      statusSpan.className = "mgr-status";
+      statusSpan.textContent = statusText;
+      row.appendChild(statusSpan);
+    }
+    if (actions && actions.length) {
+      var dotsBtn = document.createElement("button");
+      dotsBtn.className = "mgr-dots";
+      dotsBtn.textContent = "⋮";
+      dotsBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var existing = row.querySelector(".mgr-menu");
+        mgrCloseMenus(null);
+        if (existing) return; // was open: just closed it above, don't reopen
+        var menu = document.createElement("div");
+        menu.className = "mgr-menu";
+        actions.forEach(function (a) {
+          var b = document.createElement("button");
+          if (a.danger) b.className = "danger";
+          b.textContent = a.label;
+          b.addEventListener("click", function (ev2) {
+            ev2.stopPropagation();
+            menu.remove();
+            if (a.confirm && !window.confirm(a.confirm)) return;
+            a.run();
+          });
+          menu.appendChild(b);
+        });
+        row.appendChild(menu);
+      });
+      row.appendChild(dotsBtn);
+    }
+    container.appendChild(row);
+  }
+  document.addEventListener("click", function () { mgrCloseMenus(null); });
+
+  var appsList = document.getElementById("appsList");
+  var appsStatus = document.getElementById("appsStatus");
+
+  function loadRunningApps() {
+    appsStatus.textContent = "Loading...";
+    LinkSuite.listRunningApps().then(function (res) {
+      if (!res.ok) { appsStatus.textContent = res.error || "Couldn't list apps."; return; }
+      appsStatus.textContent = res.apps.length + " running.";
+      appsList.innerHTML = "";
+      res.apps.forEach(function (a) {
+        mgrRenderRow(appsList, a.title || a.name, null, [
+          { label: "End task", danger: true, confirm: "End \"" + a.name + "\"? Unsaved work in it may be lost.", run: function () {
+              LinkSuite.endTask({ pid: a.pid }).then(function (r) {
+                appsStatus.textContent = r.ok ? "Ended " + a.name + "." : (r.error || "Couldn't end that task.");
+                if (r.ok) loadRunningApps();
+              }).catch(function (err) { appsStatus.textContent = "Failed: " + (err.message || err); });
+            } },
+          { label: "Restart", run: function () {
+              LinkSuite.restartApp({ pid: a.pid }).then(function (r) {
+                appsStatus.textContent = r.ok ? "Restarted " + a.name + "." : (r.error || "Couldn't restart that.");
+                if (r.ok) loadRunningApps();
+              }).catch(function (err) { appsStatus.textContent = "Failed: " + (err.message || err); });
+            } }
+        ]);
+      });
+    }).catch(function (err) { appsStatus.textContent = "Failed: " + (err.message || err); });
+  }
+
+  function loadInstalledApps() {
+    appsStatus.textContent = "Loading...";
+    LinkSuite.listInstalledApps().then(function (res) {
+      if (!res.ok) { appsStatus.textContent = res.error || "Couldn't list installed apps."; return; }
+      appsStatus.textContent = res.apps.length + " installed.";
+      appsList.innerHTML = "";
+      res.apps.forEach(function (a) {
+        mgrRenderRow(appsList, a.name, null, [
+          { label: "Open", run: function () {
+              LinkSuite.openApp({ path: a.path }).then(function (r) {
+                appsStatus.textContent = r.ok ? "Opened " + a.name + "." : (r.error || "Couldn't open that.");
+              }).catch(function (err) { appsStatus.textContent = "Failed: " + (err.message || err); });
+            } }
+        ]);
+      });
+    }).catch(function (err) { appsStatus.textContent = "Failed: " + (err.message || err); });
+  }
+
+  document.getElementById("appsRunningBtn").addEventListener("click", loadRunningApps);
+  document.getElementById("appsInstalledBtn").addEventListener("click", loadInstalledApps);
+
+  var servicesList = document.getElementById("servicesList");
+  var servicesStatus = document.getElementById("servicesStatus");
+  function loadServices() {
+    servicesStatus.textContent = "Loading...";
+    LinkSuite.listServices().then(function (res) {
+      if (!res.ok) { servicesStatus.textContent = res.error || "Couldn't list services."; return; }
+      servicesStatus.textContent = res.services.length + " services.";
+      servicesList.innerHTML = "";
+      res.services.forEach(function (s) {
+        mgrRenderRow(servicesList, s.displayName || s.name, s.status, [
+          { label: "End task", danger: true, confirm: "Stop the \"" + (s.displayName || s.name) + "\" service?", run: function () {
+              LinkSuite.endService({ name: s.name }).then(function (r) {
+                servicesStatus.textContent = r.ok ? "Stopped." : (r.error || "Couldn't stop that service.");
+                if (r.ok) loadServices();
+              }).catch(function (err) { servicesStatus.textContent = "Failed: " + (err.message || err); });
+            } },
+          { label: "Restart", run: function () {
+              LinkSuite.restartService({ name: s.name }).then(function (r) {
+                servicesStatus.textContent = r.ok ? "Restarted." : (r.error || "Couldn't restart that service.");
+                if (r.ok) loadServices();
+              }).catch(function (err) { servicesStatus.textContent = "Failed: " + (err.message || err); });
+            } }
+        ]);
+      });
+    }).catch(function (err) { servicesStatus.textContent = "Failed: " + (err.message || err); });
+  }
+  document.getElementById("servicesRefreshBtn").addEventListener("click", loadServices);
+
   // ---- Screenshot ----
   var screenshotResult = document.getElementById("screenshotResult");
   var screenshotImage = document.getElementById("screenshotImage");

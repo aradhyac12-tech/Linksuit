@@ -297,6 +297,65 @@ def handle(conn):
                 f.flush()
                 print(f"MOCKPC SENT fs.download.result + file.offer/chunk for {path!r}", flush=True)
 
+            elif msg["type"] == "apps.list":
+                apps = [{"pid": 4242, "name": "mock-pc", "title": "Mock PC Window"}]
+                resp = {"type": "apps.list.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                        "payload": {"ok": True, "apps": apps}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT apps.list.result apps={len(apps)}", flush=True)
+
+            elif msg["type"] == "apps.installed":
+                apps = [{"name": "Mock Notepad", "path": "C:\\mock-notepad.lnk"}]
+                resp = {"type": "apps.installed.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                        "payload": {"ok": True, "apps": apps}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT apps.installed.result apps={len(apps)}", flush=True)
+
+            elif msg["type"] == "apps.open":
+                resp = {"type": "apps.open.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                        "payload": {"ok": True}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT apps.open.result (not executed - test double)", flush=True)
+
+            elif msg["type"] == "apps.endTask":
+                resp = {"type": "apps.endTask.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                        "payload": {"ok": True}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT apps.endTask.result (not executed - test double)", flush=True)
+
+            elif msg["type"] == "apps.restart":
+                resp = {"type": "apps.restart.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                        "payload": {"ok": True}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT apps.restart.result (not executed - test double)", flush=True)
+
+            elif msg["type"] == "services.list":
+                services = [{"name": "MockSvc", "displayName": "Mock Service", "status": "Running"}]
+                resp = {"type": "services.list.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                        "payload": {"ok": True, "services": services}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT services.list.result services={len(services)}", flush=True)
+
+            elif msg["type"] == "services.end":
+                resp = {"type": "services.end.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                        "payload": {"ok": True}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT services.end.result (not executed - test double)", flush=True)
+
+            elif msg["type"] == "services.restart":
+                resp = {"type": "services.restart.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                        "payload": {"ok": True}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT services.restart.result (not executed - test double)", flush=True)
+
             elif msg["type"] == "media.control":
                 action = msg.get("payload", {}).get("action")
                 ok = action in ("volumeUp", "volumeDown", "mute", "playPause", "next", "previous")

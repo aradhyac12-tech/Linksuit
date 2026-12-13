@@ -91,6 +91,25 @@
     </section>
 
     <section class="card">
+      <h2>PC apps</h2>
+      <p class="hint">Currently running apps with a window open, and installed apps you can launch.</p>
+      <div class="row">
+        <button id="appsRunningBtn" class="secondary">Running</button>
+        <button id="appsInstalledBtn" class="secondary">Installed</button>
+      </div>
+      <div id="appsList"></div>
+      <p class="hint" id="appsStatus"></p>
+    </section>
+
+    <section class="card">
+      <h2>PC services</h2>
+      <p class="hint">Windows services on the PC.</p>
+      <button id="servicesRefreshBtn" class="secondary">Refresh</button>
+      <div id="servicesList"></div>
+      <p class="hint" id="servicesStatus"></p>
+    </section>
+
+    <section class="card">
       <h2>Terminal</h2>
       <p class="hint">Run a command on the PC and see its output here.</p>
       <label>Command<input id="terminalCommand" type="text" placeholder="dir" autocapitalize="off" autocorrect="off" /></label>

@@ -490,6 +490,33 @@ def main():
         sys.exit(1)
     print("FILE BROWSER: DOWNLOAD (PULL) REQUEST CONFIRMED", flush=True)
 
+    # 18. PC app + service manager: list running/installed apps and services,
+    # and confirm open/end-task/restart round trips for each.
+    def check(js_expr, needle, label):
+        resp = eval_js(js_expr, await_promise=True)
+        value = resp.get("result", {}).get("result", {}).get("value", "")
+        if not isinstance(value, str) or needle not in value.replace(" ", ""):
+            print(f"FAILED: {label} did not match: {resp!r}", flush=True)
+            sys.exit(1)
+        print(f"{label} CONFIRMED", flush=True)
+
+    check("Capacitor.Plugins.LinkSuite.listRunningApps().then(r => JSON.stringify(r))",
+          '"ok":true', "APPS: LIST RUNNING")
+    check("Capacitor.Plugins.LinkSuite.listInstalledApps().then(r => JSON.stringify(r))",
+          '"ok":true', "APPS: LIST INSTALLED")
+    check("Capacitor.Plugins.LinkSuite.openApp({path:'C\\\\mock-notepad.lnk'}).then(r => JSON.stringify(r))",
+          '"ok":true', "APPS: OPEN")
+    check("Capacitor.Plugins.LinkSuite.endTask({pid:4242}).then(r => JSON.stringify(r))",
+          '"ok":true', "APPS: END TASK")
+    check("Capacitor.Plugins.LinkSuite.restartApp({pid:4242}).then(r => JSON.stringify(r))",
+          '"ok":true', "APPS: RESTART")
+    check("Capacitor.Plugins.LinkSuite.listServices().then(r => JSON.stringify(r))",
+          '"ok":true', "SERVICES: LIST")
+    check("Capacitor.Plugins.LinkSuite.endService({name:'MockSvc'}).then(r => JSON.stringify(r))",
+          '"ok":true', "SERVICES: END")
+    check("Capacitor.Plugins.LinkSuite.restartService({name:'MockSvc'}).then(r => JSON.stringify(r))",
+          '"ok":true', "SERVICES: RESTART")
+
 
 if __name__ == "__main__":
     main()

@@ -389,6 +389,8 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("power") { envelope -> handlePowerEnvelope(envelope) }
         client.onMessage("media") { envelope -> handleMediaEnvelope(envelope) }
         client.onMessage("fs") { envelope -> handleFsEnvelope(envelope) }
+        client.onMessage("apps") { envelope -> handleAppsOrServicesEnvelope(envelope) }
+        client.onMessage("services") { envelope -> handleAppsOrServicesEnvelope(envelope) }
         client.onMessage("display") { envelope -> handleDisplayEnvelope(envelope) }
         client.connect()
         peerClient = client
@@ -567,6 +569,113 @@ class LinkSuitePlugin : Plugin() {
                 ret.put("ok", payload.optBoolean("ok", false))
                 ret.put("name", payload.optString("name"))
                 ret.put("size", payload.optLong("size", 0))
+                if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error"))
+                call.resolve(ret)
+            }
+        }
+    }
+
+    // ---- PC app + service manager: list, open, end task, restart ----
+    // Same pending-call-by-id pattern as every other round trip above, kept entirely separate
+    // (its own map, its own handler) so it can't interact with fs/power/media in-flight calls.
+
+    private val pendingAppsOrServices = java.util.concurrent.ConcurrentHashMap<String, PluginCall>()
+
+    private fun sendAppsOrServicesRequest(call: PluginCall, type: String, payload: JSONObject) {
+        val client = liveClient()
+        if (client == null) {
+            call.reject("Not connected to the PC right now - it reconnects automatically.")
+            return
+        }
+        val id = UUID.randomUUID().toString()
+        pendingAppsOrServices[id] = call
+        client.send(type, payload, id = id)
+        scope.launch {
+            kotlinx.coroutines.delay(15_000)
+            pendingAppsOrServices.remove(id)?.reject("The PC didn't respond.")
+        }
+    }
+
+    @PluginMethod
+    fun listRunningApps(call: PluginCall) {
+        sendAppsOrServicesRequest(call, "apps.list", JSONObject())
+    }
+
+    @PluginMethod
+    fun listInstalledApps(call: PluginCall) {
+        sendAppsOrServicesRequest(call, "apps.installed", JSONObject())
+    }
+
+    @PluginMethod
+    fun openApp(call: PluginCall) {
+        val path = call.getString("path") ?: run { call.reject("path is required"); return }
+        sendAppsOrServicesRequest(call, "apps.open", JSONObject().put("path", path))
+    }
+
+    @PluginMethod
+    fun endTask(call: PluginCall) {
+        val pid = call.getInt("pid") ?: run { call.reject("pid is required"); return }
+        sendAppsOrServicesRequest(call, "apps.endTask", JSONObject().put("pid", pid))
+    }
+
+    @PluginMethod
+    fun restartApp(call: PluginCall) {
+        val pid = call.getInt("pid") ?: run { call.reject("pid is required"); return }
+        sendAppsOrServicesRequest(call, "apps.restart", JSONObject().put("pid", pid))
+    }
+
+    @PluginMethod
+    fun listServices(call: PluginCall) {
+        sendAppsOrServicesRequest(call, "services.list", JSONObject())
+    }
+
+    @PluginMethod
+    fun endService(call: PluginCall) {
+        val name = call.getString("name") ?: run { call.reject("name is required"); return }
+        sendAppsOrServicesRequest(call, "services.end", JSONObject().put("name", name))
+    }
+
+    @PluginMethod
+    fun restartService(call: PluginCall) {
+        val name = call.getString("name") ?: run { call.reject("name is required"); return }
+        sendAppsOrServicesRequest(call, "services.restart", JSONObject().put("name", name))
+    }
+
+    private fun handleAppsOrServicesEnvelope(envelope: JSONObject) {
+        val type = envelope.getString("type")
+        val call = pendingAppsOrServices.remove(envelope.optString("id")) ?: return
+        val payload = envelope.optJSONObject("payload") ?: JSONObject()
+        when (type) {
+            "apps.list.result" -> {
+                val ret = JSObject()
+                ret.put("ok", payload.optBoolean("ok", false))
+                ret.put("apps", org.json.JSONArray(payload.optJSONArray("apps")?.toString() ?: "[]"))
+                if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error"))
+                call.resolve(ret)
+            }
+            "apps.installed.result" -> {
+                val ret = JSObject()
+                ret.put("ok", payload.optBoolean("ok", false))
+                ret.put("apps", org.json.JSONArray(payload.optJSONArray("apps")?.toString() ?: "[]"))
+                if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error"))
+                call.resolve(ret)
+            }
+            "apps.open.result", "apps.endTask.result", "apps.restart.result" -> {
+                val ret = JSObject()
+                ret.put("ok", payload.optBoolean("ok", false))
+                if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error"))
+                call.resolve(ret)
+            }
+            "services.list.result" -> {
+                val ret = JSObject()
+                ret.put("ok", payload.optBoolean("ok", false))
+                ret.put("services", org.json.JSONArray(payload.optJSONArray("services")?.toString() ?: "[]"))
+                if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error"))
+                call.resolve(ret)
+            }
+            "services.end.result", "services.restart.result" -> {
+                val ret = JSObject()
+                ret.put("ok", payload.optBoolean("ok", false))
                 if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error"))
                 call.resolve(ret)
             }

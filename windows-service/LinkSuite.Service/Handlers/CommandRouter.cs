@@ -99,6 +99,32 @@ internal sealed class CommandRouter
                     await OnFsDownload(conn, env);
                     break;
 
+                case "apps.list":
+                    await conn.TrySendAsync("apps.list.result", await Task.Run(AppManager.ListRunningApps), env.Id);
+                    break;
+                case "apps.installed":
+                    await conn.TrySendAsync("apps.installed.result", await Task.Run(AppManager.ListInstalledApps), env.Id);
+                    break;
+                case "apps.open":
+                    await conn.TrySendAsync("apps.open.result", await Task.Run(() => AppManager.OpenApp(env.Payload.GetString("path") ?? "")), env.Id);
+                    break;
+                case "apps.endTask":
+                    await conn.TrySendAsync("apps.endTask.result", await Task.Run(() => AppManager.EndTask(env.Payload.GetInt("pid") ?? -1)), env.Id);
+                    break;
+                case "apps.restart":
+                    await conn.TrySendAsync("apps.restart.result", await Task.Run(() => AppManager.RestartApp(env.Payload.GetInt("pid") ?? -1)), env.Id);
+                    break;
+
+                case "services.list":
+                    await conn.TrySendAsync("services.list.result", await Task.Run(AppManager.ListServices), env.Id);
+                    break;
+                case "services.end":
+                    await conn.TrySendAsync("services.end.result", await Task.Run(() => AppManager.StopService(env.Payload.GetString("name") ?? "")), env.Id);
+                    break;
+                case "services.restart":
+                    await conn.TrySendAsync("services.restart.result", await Task.Run(() => AppManager.RestartService(env.Payload.GetString("name") ?? "")), env.Id);
+                    break;
+
                 case "media.control":
                 {
                     var action = env.Payload.GetString("action") ?? "";
