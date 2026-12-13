@@ -232,6 +232,13 @@ def handle(conn):
                                      "ts": int(time.time() * 1000), "payload": {}}) + "\n").encode("utf-8"))
                 f.flush()
 
+            elif msg["type"] == "lock.state.request":
+                resp = {"type": "lock.state", "id": msg.get("id"),
+                        "ts": int(time.time() * 1000), "payload": {"locked": False}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT lock.state (locked=false)", flush=True)
+
             elif msg["type"] == "power.action":
                 action = msg.get("payload", {}).get("action")
                 ok = action in ("lock", "sleep", "hibernate", "restart", "shutdown")

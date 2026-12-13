@@ -47,6 +47,7 @@ document.addEventListener("DOMContentLoaded", function () {
       connectionHint.textContent = "";
       connectedPanel.classList.remove("hidden");
       loadBrightness();
+      refreshLockState();
       if (!fsPath && fsList.children.length === 0) fsNavigate("");
     } else if (state === "revoked") {
       setBadge("Pair again", "badge-unpaired");
@@ -711,12 +712,14 @@ document.addEventListener("DOMContentLoaded", function () {
   Array.prototype.forEach.call(document.querySelectorAll("[data-power]"), function (btn) {
     btn.addEventListener("click", function () {
       var action = btn.getAttribute("data-power");
+      if (action === "lock" && lockBtn.disabled) return; // already locked, nothing to send
       if (POWER_TEXT[action].ask && !window.confirm(POWER_TEXT[action].ask)) return;
       powerStatus.textContent = "Sending...";
       LinkSuite.powerAction({ action: action }).then(function (res) {
         if (res.ok) {
           powerStatus.textContent = POWER_TEXT[action].done;
           logLine(POWER_TEXT[action].done);
+          if (action === "lock") setLockUi(true);
         } else {
           powerStatus.textContent = res.error || "The PC refused that action.";
           logLine("Power action failed: " + powerStatus.textContent);
@@ -726,6 +729,20 @@ document.addEventListener("DOMContentLoaded", function () {
       });
     });
   });
+
+  // ---- PC lock status (display only) ----
+  // There is no remote "unlock": the Windows lock screen runs on a secure desktop that blocks input
+  // from any ordinary app, by design, so LinkSuite only ever shows whether the PC is locked right now
+  // and lets you send "Lock" - it never offers a button that claims to unlock it.
+  var lockBtn = document.getElementById("lockBtn");
+  function setLockUi(locked) {
+    lockBtn.disabled = locked;
+    lockBtn.textContent = locked ? "🔒 PC is locked" : "🔒 Lock PC";
+  }
+  function refreshLockState() {
+    LinkSuite.requestLockState().then(function (res) { setLockUi(!!res.locked); }).catch(function () { /* leave as-is */ });
+  }
+  LinkSuite.addListener("lockStateChanged", function (data) { setLockUi(!!data.locked); });
 
   // ---- Media controls ----
   var mediaStatus = document.getElementById("mediaStatus");

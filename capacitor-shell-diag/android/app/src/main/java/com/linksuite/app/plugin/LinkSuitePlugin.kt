@@ -387,6 +387,7 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("stats") { envelope -> handleStatsEnvelope(envelope) }
         client.onMessage("terminal") { envelope -> handleTerminalEnvelope(envelope) }
         client.onMessage("power") { envelope -> handlePowerEnvelope(envelope) }
+        client.onMessage("lock") { envelope -> handleLockStateEnvelope(envelope) }
         client.onMessage("media") { envelope -> handleMediaEnvelope(envelope) }
         client.onMessage("fs") { envelope -> handleFsEnvelope(envelope) }
         client.onMessage("apps") { envelope -> handleAppsOrServicesEnvelope(envelope) }
@@ -445,6 +446,39 @@ class LinkSuitePlugin : Plugin() {
         ret.put("action", payload.optString("action"))
         if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error", "unknown error"))
         call.resolve(ret)
+    }
+
+    // ---- PC lock status (display only - there is no remote "unlock"; see PowerControl.cs on the PC
+    // side for why input can't be injected into the Windows lock screen from an ordinary app). The PC
+    // sends "lock.state" both as a reply to an explicit request and, unprompted, whenever the session
+    // locks/unlocks, so the phone UI can grey out "Lock" the moment the PC is already locked.
+
+    private val pendingLockState = java.util.concurrent.ConcurrentHashMap<String, PluginCall>()
+
+    @PluginMethod
+    fun requestLockState(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) {
+            call.reject("Not connected to the PC right now - it reconnects automatically.")
+            return
+        }
+        val id = UUID.randomUUID().toString()
+        pendingLockState[id] = call
+        client.send("lock.state.request", JSONObject(), id)
+        scope.launch {
+            kotlinx.coroutines.delay(8_000)
+            pendingLockState.remove(id)?.reject("The PC didn't confirm. Check that LinkSuite is running.")
+        }
+    }
+
+    private fun handleLockStateEnvelope(envelope: JSONObject) {
+        if (envelope.getString("type") != "lock.state") return
+        val locked = envelope.getJSONObject("payload").optBoolean("locked", false)
+        pendingLockState.remove(envelope.optString("id"))?.let { call ->
+            call.resolve(JSObject().put("locked", locked))
+        }
+        // Unprompted push (the PC's session just locked/unlocked) - update any open UI live.
+        notifyListeners("lockStateChanged", JSObject().put("locked", locked))
     }
 
     // ---- System media controls (volume, play/pause, next/previous) ----
@@ -963,10 +997,10 @@ class LinkSuitePlugin : Plugin() {
     }
 
     private fun sendFileChunks(client: PeerClient, transferId: String, name: String, bytes: ByteArray) {
-        // 256 KB, up from 64 KB: on the common LAN path this is a direct TCP/TLS socket, so the limiting
-        // factor was per-chunk JSON+base64 overhead (4 chunks' worth of framing per MB), not bandwidth.
-        // Still well inside the PC's 4 MB per-line cap once base64-encoded (~342 KB per chunk).
-        val chunkSize = 256 * 1024
+        // 1 MB, raised again from 256 KB: on the common LAN path this is a direct TCP/TLS socket, so the
+        // limiting factor was per-chunk JSON+base64 overhead, not bandwidth. Still well inside the PC's
+        // 4 MB per-line cap once base64-encoded (~1.37 MB per chunk).
+        val chunkSize = 1024 * 1024
         var offset = 0
         if (bytes.isEmpty()) {
             client.send("file.chunk", JSONObject().put("transferId", transferId).put("data", "").put("final", true))

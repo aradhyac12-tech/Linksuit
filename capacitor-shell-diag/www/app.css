@@ -162,6 +162,8 @@ button {
   transition: transform 0.08s ease, opacity 0.1s ease, background 0.15s ease;
 }
 button:active { transform: scale(0.98); opacity: 0.88; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button:disabled:active { transform: none; }
 button:first-child { margin-top: 0; }
 
 button.secondary {

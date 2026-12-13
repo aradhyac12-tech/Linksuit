@@ -31,6 +31,10 @@ internal sealed class CommandRouter
                     await conn.TrySendAsync("stats.snapshot", await SystemStats.SnapshotAsync());
                     break;
 
+                case "lock.state.request":
+                    await conn.TrySendAsync("lock.state", new JsonObject { ["locked"] = LockState.IsLocked });
+                    break;
+
                 case "screenshot.request":
                     await OnScreenshot(conn);
                     break;
@@ -372,12 +376,12 @@ internal sealed class CommandRouter
 
     // ---------------------------------------------------------------- files (PC -> phone, browser-initiated)
 
-    // 256 KB: matches the phone's own outbound chunk size (sendFileChunks in LinkSuitePlugin.kt). Bumped
-    // up from 64 KB - on the common case (phone+PC on the same LAN, direct TLS socket) a quarter of the
-    // old chunk count means a quarter of the per-chunk JSON/base64 overhead, which was the actual transfer
-    // bottleneck, not the raw TCP throughput. The 4 MB line-length cap in PeerServer's envelope loop leaves
-    // comfortable headroom (a 256 KB chunk is ~342 KB once base64-encoded).
-    private const int DownloadChunkBytes = 256 * 1024;
+    // 1 MB: matches the phone's own outbound chunk size (sendFileChunks in LinkSuitePlugin.kt). Raised
+    // again from 256 KB for the fastest reasonable setting on the common case (phone+PC on the same LAN,
+    // direct TLS socket), where the bottleneck is per-chunk JSON/base64 framing overhead, not raw TCP
+    // throughput - 1 MB chunks mean 1/16th as many chunks as the original 64 KB. Still comfortably under
+    // the 4 MB line-length cap in PeerServer's envelope loop once base64-encoded (~1.37 MB per chunk).
+    private const int DownloadChunkBytes = 1024 * 1024;
 
     /// <summary>
     /// Phone picked a file in the browser and asked for it. Reuses the same file.offer/file.chunk

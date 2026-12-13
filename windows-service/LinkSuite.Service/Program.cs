@@ -45,6 +45,9 @@ internal static class Program
             // Binary stream channel for webcam/mic. If its port is taken, everything else still works.
             var streams = new StreamServer(cert);
             if (streams.Start()) Services.Streams = streams;
+
+            LockState.Start();
+            LockState.Changed += locked => _ = Services.Server.BroadcastAsync("lock.state", new System.Text.Json.Nodes.JsonObject { ["locked"] = locked });
         }
         catch (Exception ex)
         {

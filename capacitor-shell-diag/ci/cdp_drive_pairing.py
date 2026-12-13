@@ -517,6 +517,16 @@ def main():
         sys.exit(1)
     print("POWER ACTION: LOCK CONFIRMED", flush=True)
 
+    lockstate_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.requestLockState().then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    lockstate_value = lockstate_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(lockstate_value, str) or '"locked":false' not in lockstate_value.replace(" ", ""):
+        print(f"FAILED: requestLockState did not match: {lockstate_resp!r}", flush=True)
+        sys.exit(1)
+    print("LOCK STATE REQUEST CONFIRMED", flush=True)
+
     # 18. PC app + service manager: list running/installed apps and services,
     # and confirm open/end-task/restart round trips for each.
     def check(js_expr, needle, label):
