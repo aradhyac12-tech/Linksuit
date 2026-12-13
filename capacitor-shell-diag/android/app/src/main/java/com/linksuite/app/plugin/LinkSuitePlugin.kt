@@ -579,9 +579,15 @@ class LinkSuitePlugin : Plugin() {
                 // either way, keep the lock-screen/notification mirror in sync.
                 pendingMedia.remove(envelope.optString("id"))?.resolve(ret)
                 notifyListeners("nowPlayingChanged", ret)
-                nowPlayingNotifier.update(
-                    ret.getBoolean("available"), ret.getString("title") ?: "", ret.getString("artist") ?: "", ret.getBoolean("playing")
-                )
+                // MediaSessionCompat needs a thread with a prepared Looper (it builds an internal
+                // callback Handler from the calling thread) - this envelope arrives on PeerClient's
+                // IO-dispatcher receive loop, which has none, so touching nowPlayingNotifier there
+                // directly throws and was taking the whole connection down with it. Hop to Main.
+                val available = ret.getBoolean("available")
+                val title = ret.getString("title") ?: ""
+                val artist = ret.getString("artist") ?: ""
+                val playing = ret.getBoolean("playing")
+                scope.launch { nowPlayingNotifier.update(available, title, artist, playing) }
             }
         }
     }
