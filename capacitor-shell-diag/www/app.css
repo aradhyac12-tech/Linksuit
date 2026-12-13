@@ -268,6 +268,20 @@ nav button.active { background: var(--accent-soft); color: var(--accent); }
 .log-line::before { content: attr(data-time) "  "; font-family: monospace; color: var(--text-muted); }
 canvas { display: block; width: 100%; height: 160px; margin: 10px 0 6px; }
 .cpu { color: var(--accent); } .ram { color: var(--success); }
+.gpu { color: #b35cff; } .disk { color: #e08a00; }
+
+.stat-grid p { margin: 0 0 4px; }
+
+.drive-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+  font-size: 0.82rem;
+}
+.drive-row .drive-name { width: 28px; color: var(--text-muted); font-weight: 600; }
+.drive-row .progress-track { flex: 1; margin-top: 0; }
+.drive-row .drive-size { color: var(--text-muted); font-size: 0.76rem; white-space: nowrap; }
 select {
   display: block;
   width: 100%;

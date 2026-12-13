@@ -1396,6 +1396,50 @@ class LinkSuitePlugin : Plugin() {
             }
         }
         ret.put("topProcesses", processes)
+
+        // Additive detail: CPU identity/clock, GPU usage, disk throughput+capacity. Each is forwarded
+        // only if the PC sent it, so an older PC build (or this exact plugin before this change) still
+        // works fine; the web UI treats any of these as optional too.
+        payload.optJSONObject("cpu")?.let { c ->
+            val cpu = JSObject()
+            cpu.put("name", c.optString("name", ""))
+            cpu.put("cores", c.optInt("cores", 0))
+            cpu.put("threads", c.optInt("threads", 0))
+            cpu.put("mhz", c.optLong("mhz", 0))
+            cpu.put("percent", c.optDouble("percent", 0.0))
+            ret.put("cpu", cpu)
+        }
+        payload.optJSONObject("gpu")?.let { g ->
+            val gpu = JSObject()
+            gpu.put("available", g.optBoolean("available", false))
+            if (g.has("name")) gpu.put("name", g.optString("name"))
+            if (g.has("percent")) gpu.put("percent", g.optDouble("percent"))
+            if (g.has("vramTotalMb")) gpu.put("vramTotalMb", g.optLong("vramTotalMb"))
+            if (g.has("note")) gpu.put("note", g.optString("note"))
+            ret.put("gpu", gpu)
+        }
+        payload.optJSONObject("disk")?.let { d ->
+            val disk = JSObject()
+            disk.put("available", d.optBoolean("available", false))
+            if (d.has("percent")) disk.put("percent", d.optDouble("percent"))
+            if (d.has("readBytesPerSec")) disk.put("readBytesPerSec", d.optLong("readBytesPerSec"))
+            if (d.has("writeBytesPerSec")) disk.put("writeBytesPerSec", d.optLong("writeBytesPerSec"))
+            val drivesIn = d.optJSONArray("drives")
+            val drivesOut = com.getcapacitor.JSArray()
+            if (drivesIn != null) {
+                for (i in 0 until drivesIn.length()) {
+                    val dr = drivesIn.getJSONObject(i)
+                    val e = JSObject()
+                    e.put("name", dr.optString("name", ""))
+                    e.put("totalGb", dr.optDouble("totalGb", 0.0))
+                    e.put("freeGb", dr.optDouble("freeGb", 0.0))
+                    drivesOut.put(e)
+                }
+            }
+            disk.put("drives", drivesOut)
+            ret.put("disk", disk)
+        }
+
         call.resolve(ret)
     }
 

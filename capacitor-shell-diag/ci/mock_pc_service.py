@@ -408,6 +408,15 @@ def handle(conn):
                             {"name": "mock-pc.exe", "pid": 4242, "memMb": 256},
                             {"name": "linksuite-service.exe", "pid": 9000, "memMb": 64},
                         ],
+                        "cpu": {"name": "Mock CPU X9", "cores": 8, "threads": 8, "mhz": 3600, "percent": 12.5},
+                        "gpu": {"available": True, "name": "Mock GPU RTX", "percent": 34.0, "vramTotalMb": 8192},
+                        "disk": {
+                            "available": True,
+                            "percent": 7.0,
+                            "readBytesPerSec": 1048576,
+                            "writeBytesPerSec": 262144,
+                            "drives": [{"name": "C:", "totalGb": 512.0, "freeGb": 200.0}],
+                        },
                     },
                 }
                 f.write((json.dumps(resp) + "\n").encode("utf-8"))

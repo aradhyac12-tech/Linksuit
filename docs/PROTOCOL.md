@@ -43,7 +43,7 @@ this protocol.
 | `audio.mic.stream` | PC→phone | Opus-encoded audio frames over a dedicated UDP/TLS stream |
 | `webcam.frame` | PC→phone | JPEG/H.264 frames over a dedicated stream port |
 | `app.launch` | phone→PC | `{ "path": "..." }` (allow-listed executables only, configured on PC side) |
-| `stats.snapshot` | PC→phone | CPU/RAM/disk/process list, polled every 2s while app is foregrounded |
+| `stats.snapshot` | PC→phone | reply to `stats.request`: `cpuPercent`/`totalRamMb`/`usedRamMb`/`topProcesses` (legacy, unchanged) plus additive `cpu{name,cores,threads,mhz,percent}`, `gpu{available,name?,percent?,vramTotalMb?,note?}`, `disk{available,percent?,readBytesPerSec?,writeBytesPerSec?,drives:[{name,totalGb,freeGb}]}`. `gpu.available`/`disk.available` are false when the host has no usable counters (e.g. no "GPU Engine" category) rather than a fabricated number. Polled every 2s while the app is foregrounded. |
 | `terminal.exec` / `terminal.result` | phone→PC / PC→phone | `{ "command": "..." }` runs via `cmd.exe /c`, no allow-list (trust boundary is pairing itself); `{ "output": "...", "exitCode": 0 }`, 30s timeout |
 | `brightness.get` / `brightness.set` | phone→PC | `{ "level": 0-100 }` for set; both reply `brightness.result` `{ "ok": bool, "level": 0-100, "error": "..."|null }` via WMI - only works for a WMI-visible display (typically a laptop's built-in panel), not an external monitor over DDC/CI |
 | `power.action` / `power.result` | phone→PC / PC→phone | `{ "action": "sleep"|"hibernate"|"restart"|"shutdown" }`; PC replies `{ "ok": bool, "action": "...", "error": "..."|null }` |

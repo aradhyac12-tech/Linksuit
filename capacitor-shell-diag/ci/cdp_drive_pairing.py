@@ -213,6 +213,21 @@ def main():
         sys.exit(1)
     print("PC STATS REQUEST CONFIRMED", flush=True)
 
+    stats_compact = stats_value.replace(" ", "")
+    for needle, label in [
+        ('"name":"MockCPUX9"', "CPU name"),
+        ('"gpu"', "GPU block"),
+        ('"available":true', "GPU/disk availability"),
+        ('"name":"MockGPURTX"', "GPU name"),
+        ('"disk"', "disk block"),
+        ('"readBytesPerSec":1048576', "disk read rate"),
+        ('"name":"C:"', "drive entry"),
+    ]:
+        if needle not in stats_compact:
+            print(f"FAILED: stats snapshot missing {label}: {stats_compact!r}", flush=True)
+            sys.exit(1)
+    print("PC STATS: CPU/GPU/DISK DETAIL CONFIRMED", flush=True)
+
     # 10. Webcam: real binary-stream round trip against the mock's one-shot
     # TLS stream server. This isn't limited by emulator camera hardware --
     # unlike the native app's own camera, this streams the PC's webcam to

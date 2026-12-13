@@ -59,9 +59,13 @@
   var canvas = document.createElement("canvas");
   var legend = document.createElement("p");
   legend.className = "hint";
-  legend.innerHTML = '<span class="cpu">● CPU %</span> &nbsp; <span class="ram">● RAM %</span> &nbsp; 0–100%, last 60 readings';
+  legend.innerHTML = '<span class="cpu">● CPU %</span> &nbsp; <span class="ram">● RAM %</span> &nbsp; ' +
+    '<span class="gpu">● GPU %</span> &nbsp; <span class="disk">● Disk %</span> &nbsp; 0–100%, last 60 readings';
   summary.parentNode.insertBefore(canvas, summary.nextSibling);
   summary.parentNode.insertBefore(legend, canvas.nextSibling);
+
+  var seriesColor = getComputedStyle(document.documentElement);
+  function cssVar(name, fallback) { var v = seriesColor.getPropertyValue(name); return v ? v.trim() : fallback; }
 
   function draw() {
     var width = canvas.clientWidth, height = 160, scale = window.devicePixelRatio || 1;
@@ -70,35 +74,86 @@
     canvas.height = height * scale;
     var g = canvas.getContext("2d");
     g.scale(scale, scale);
-    g.strokeStyle = "#e5e5e5";
-    g.fillStyle = "#767676";
+    g.strokeStyle = cssVar("--border", "#e5e5e5");
+    g.fillStyle = cssVar("--text-muted", "#767676");
     g.font = "10px sans-serif";
     [0, 25, 50, 75, 100].forEach(function (v) {
       var y = height - 6 - v * (height - 12) / 100;
       g.beginPath(); g.moveTo(26, y); g.lineTo(width, y); g.stroke();
       g.fillText(v, 0, y + 3);
     });
-    [["cpu", "#2563eb"], ["ram", "#1e8e5a"]].forEach(function (series) {
+    [["cpu", cssVar("--accent", "#2563eb")], ["ram", cssVar("--success", "#1aa362")],
+     ["gpu", "#b35cff"], ["disk", "#e08a00"]].forEach(function (series) {
       g.strokeStyle = g.fillStyle = series[1];
       g.lineWidth = 2;
       g.beginPath();
+      var started = false;
       history.forEach(function (point, i) {
         var v = point[series[0]];
-        if (v === null) return;
-        var x = 26 + i * (width - 30) / 59, y = height - 6 - v * (height - 12) / 100;
-        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+        var x = 26 + i * (width - 30) / 59;
+        if (v === null || v === undefined) { started = false; return; }
+        var y = height - 6 - v * (height - 12) / 100;
+        if (!started) { g.moveTo(x, y); started = true; } else g.lineTo(x, y);
         g.fillRect(x - 1.5, y - 1.5, 3, 3);
       });
       g.stroke();
     });
   }
 
+  function fmtRate(bytesPerSec) {
+    if (bytesPerSec === null || bytesPerSec === undefined) return null;
+    if (bytesPerSec >= 1024 * 1024) return (bytesPerSec / 1024 / 1024).toFixed(1) + " MB/s";
+    if (bytesPerSec >= 1024) return (bytesPerSec / 1024).toFixed(0) + " KB/s";
+    return bytesPerSec.toFixed(0) + " B/s";
+  }
+
+  var detailsEl = document.getElementById("statsDetails");
+  var drivesEl = document.getElementById("statsDrives");
+
   window.addStats = function (res) {
     var ram = res.usedRamMb > 0 && res.totalRamMb > 0 ? res.usedRamMb * 100 / res.totalRamMb : null;
-    history.push({ cpu: res.cpuPercent, ram: ram });
+    var gpuPercent = res.gpu && res.gpu.available ? res.gpu.percent : null;
+    var diskPercent = res.disk && res.disk.available ? res.disk.percent : null;
+    history.push({ cpu: res.cpuPercent, ram: ram, gpu: gpuPercent, disk: diskPercent });
     if (history.length > 60) history.shift();
-    summary.textContent = "CPU " + res.cpuPercent.toFixed(1) + "% · RAM " +
+
+    var cpuLabel = res.cpu && res.cpu.name ? res.cpu.name : "CPU";
+    summary.textContent = cpuLabel + " — " + res.cpuPercent.toFixed(1) + "% · RAM " +
       (ram === null ? res.totalRamMb + " MB total (update the PC app for usage)" : ram.toFixed(0) + "%");
+
+    if (detailsEl) {
+      var rows = [];
+      if (res.cpu) {
+        var mhzText = res.cpu.mhz ? (res.cpu.mhz / 1000).toFixed(2) + " GHz" : "";
+        rows.push(["CPU", [res.cpu.cores + " cores", mhzText].filter(Boolean).join(" · ")]);
+      }
+      if (res.gpu) {
+        if (res.gpu.available) {
+          rows.push(["GPU", (res.gpu.name || "GPU") + " — " + res.gpu.percent.toFixed(0) + "%" +
+            (res.gpu.vramTotalMb ? " · " + (res.gpu.vramTotalMb / 1024).toFixed(1) + " GB VRAM" : "")]);
+        } else if (res.gpu.name) {
+          rows.push(["GPU", res.gpu.name + " (usage unavailable)"]);
+        }
+      }
+      if (res.disk && res.disk.available) {
+        rows.push(["Disk", res.disk.percent.toFixed(0) + "% busy · read " + fmtRate(res.disk.readBytesPerSec) +
+          " · write " + fmtRate(res.disk.writeBytesPerSec)]);
+      }
+      detailsEl.innerHTML = rows.map(function (r) {
+        return '<p class="hint"><strong>' + r[0] + ':</strong> ' + r[1] + '</p>';
+      }).join("");
+    }
+
+    if (drivesEl) {
+      var drives = (res.disk && res.disk.drives) || [];
+      drivesEl.innerHTML = drives.map(function (d) {
+        var pct = d.totalGb > 0 ? Math.round((d.totalGb - d.freeGb) * 100 / d.totalGb) : 0;
+        return '<div class="drive-row"><span class="drive-name">' + d.name + '</span>' +
+          '<div class="progress-track"><div class="progress-fill" style="width:' + pct + '%"></div></div>' +
+          '<span class="drive-size">' + (d.totalGb - d.freeGb).toFixed(0) + ' / ' + d.totalGb.toFixed(0) + ' GB</span></div>';
+      }).join("");
+    }
+
     draw();
   };
   show("Home");
