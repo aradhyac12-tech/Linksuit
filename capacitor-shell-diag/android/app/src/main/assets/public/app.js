@@ -48,6 +48,7 @@ document.addEventListener("DOMContentLoaded", function () {
       connectedPanel.classList.remove("hidden");
       loadBrightness();
       refreshLockState();
+      loadVolume();
       if (!fsPath && fsList.children.length === 0) fsNavigate("");
     } else if (state === "revoked") {
       setBadge("Pair again", "badge-unpaired");
@@ -322,7 +323,10 @@ document.addEventListener("DOMContentLoaded", function () {
       if (m !== exceptMenu) m.remove();
     });
   }
-  function mgrRenderRow(container, name, statusText, actions) {
+  // primaryAction (optional) renders as its own visible button on the row, for the action people reach
+  // for constantly (closing a running app/service) - everything else stays in the "..." menu so the row
+  // doesn't turn into a wall of buttons.
+  function mgrRenderRow(container, name, statusText, actions, primaryAction) {
     var row = document.createElement("div");
     row.className = "mgr-entry";
     var nameSpan = document.createElement("span");
@@ -334,6 +338,17 @@ document.addEventListener("DOMContentLoaded", function () {
       statusSpan.className = "mgr-status";
       statusSpan.textContent = statusText;
       row.appendChild(statusSpan);
+    }
+    if (primaryAction) {
+      var primaryBtn = document.createElement("button");
+      primaryBtn.className = primaryAction.danger ? "danger" : "secondary";
+      primaryBtn.textContent = primaryAction.label;
+      primaryBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        if (primaryAction.confirm && !window.confirm(primaryAction.confirm)) return;
+        primaryAction.run();
+      });
+      row.appendChild(primaryBtn);
     }
     if (actions && actions.length) {
       var dotsBtn = document.createElement("button");
@@ -376,20 +391,20 @@ document.addEventListener("DOMContentLoaded", function () {
       appsStatus.textContent = res.apps.length + " running.";
       appsList.innerHTML = "";
       res.apps.forEach(function (a) {
+        var endTask = function () {
+          LinkSuite.endTask({ pid: a.pid }).then(function (r) {
+            appsStatus.textContent = r.ok ? "Closed " + a.name + "." : (r.error || "Couldn't close that.");
+            if (r.ok) loadRunningApps();
+          }).catch(function (err) { appsStatus.textContent = "Failed: " + (err.message || err); });
+        };
         mgrRenderRow(appsList, a.title || a.name, null, [
-          { label: "End task", danger: true, confirm: "End \"" + a.name + "\"? Unsaved work in it may be lost.", run: function () {
-              LinkSuite.endTask({ pid: a.pid }).then(function (r) {
-                appsStatus.textContent = r.ok ? "Ended " + a.name + "." : (r.error || "Couldn't end that task.");
-                if (r.ok) loadRunningApps();
-              }).catch(function (err) { appsStatus.textContent = "Failed: " + (err.message || err); });
-            } },
           { label: "Restart", run: function () {
               LinkSuite.restartApp({ pid: a.pid }).then(function (r) {
                 appsStatus.textContent = r.ok ? "Restarted " + a.name + "." : (r.error || "Couldn't restart that.");
                 if (r.ok) loadRunningApps();
               }).catch(function (err) { appsStatus.textContent = "Failed: " + (err.message || err); });
             } }
-        ]);
+        ], { label: "Close", danger: true, confirm: "Close \"" + a.name + "\"? Unsaved work in it may be lost.", run: endTask });
       });
     }).catch(function (err) { appsStatus.textContent = "Failed: " + (err.message || err); });
   }
@@ -401,13 +416,11 @@ document.addEventListener("DOMContentLoaded", function () {
       appsStatus.textContent = res.apps.length + " installed.";
       appsList.innerHTML = "";
       res.apps.forEach(function (a) {
-        mgrRenderRow(appsList, a.name, null, [
-          { label: "Open", run: function () {
-              LinkSuite.openApp({ path: a.path }).then(function (r) {
-                appsStatus.textContent = r.ok ? "Opened " + a.name + "." : (r.error || "Couldn't open that.");
-              }).catch(function (err) { appsStatus.textContent = "Failed: " + (err.message || err); });
-            } }
-        ]);
+        mgrRenderRow(appsList, a.name, null, [], { label: "Open", run: function () {
+          LinkSuite.openApp({ path: a.path }).then(function (r) {
+            appsStatus.textContent = r.ok ? "Opened " + a.name + "." : (r.error || "Couldn't open that.");
+          }).catch(function (err) { appsStatus.textContent = "Failed: " + (err.message || err); });
+        } });
       });
     }).catch(function (err) { appsStatus.textContent = "Failed: " + (err.message || err); });
   }
@@ -425,19 +438,18 @@ document.addEventListener("DOMContentLoaded", function () {
       servicesList.innerHTML = "";
       res.services.forEach(function (s) {
         mgrRenderRow(servicesList, s.displayName || s.name, s.status, [
-          { label: "End task", danger: true, confirm: "Stop the \"" + (s.displayName || s.name) + "\" service?", run: function () {
-              LinkSuite.endService({ name: s.name }).then(function (r) {
-                servicesStatus.textContent = r.ok ? "Stopped." : (r.error || "Couldn't stop that service.");
-                if (r.ok) loadServices();
-              }).catch(function (err) { servicesStatus.textContent = "Failed: " + (err.message || err); });
-            } },
           { label: "Restart", run: function () {
               LinkSuite.restartService({ name: s.name }).then(function (r) {
                 servicesStatus.textContent = r.ok ? "Restarted." : (r.error || "Couldn't restart that service.");
                 if (r.ok) loadServices();
               }).catch(function (err) { servicesStatus.textContent = "Failed: " + (err.message || err); });
             } }
-        ]);
+        ], { label: "Stop", danger: true, confirm: "Stop the \"" + (s.displayName || s.name) + "\" service?", run: function () {
+          LinkSuite.endService({ name: s.name }).then(function (r) {
+            servicesStatus.textContent = r.ok ? "Stopped." : (r.error || "Couldn't stop that service.");
+            if (r.ok) loadServices();
+          }).catch(function (err) { servicesStatus.textContent = "Failed: " + (err.message || err); });
+        } });
       });
     }).catch(function (err) { servicesStatus.textContent = "Failed: " + (err.message || err); });
   }
@@ -737,7 +749,7 @@ document.addEventListener("DOMContentLoaded", function () {
   var lockBtn = document.getElementById("lockBtn");
   function setLockUi(locked) {
     lockBtn.disabled = locked;
-    lockBtn.textContent = locked ? "🔒 PC is locked" : "🔒 Lock PC";
+    lockBtn.textContent = locked ? "PC is locked" : "Lock PC";
   }
   function refreshLockState() {
     LinkSuite.requestLockState().then(function (res) { setLockUi(!!res.locked); }).catch(function () { /* leave as-is */ });
@@ -751,9 +763,34 @@ document.addEventListener("DOMContentLoaded", function () {
       var action = btn.getAttribute("data-media");
       LinkSuite.mediaControl({ action: action }).then(function (res) {
         mediaStatus.textContent = res.ok ? "" : (res.error || "The PC refused that action.");
+        if (res.ok && action === "mute") loadVolume(); // mute can change the level's "muted" flag
       }).catch(function (err) {
         mediaStatus.textContent = "Failed: " + (err.message || err);
       });
+    });
+  });
+
+  // ---- Volume (absolute level, not the +/- step the media keys use) ----
+  var volumeSlider = document.getElementById("volumeSlider");
+  var volumeValue = document.getElementById("volumeValue");
+  function loadVolume() {
+    LinkSuite.getVolume().then(function (res) {
+      volumeSlider.value = res.level;
+      volumeValue.textContent = res.muted ? res.level + " (muted)" : res.level;
+      volumeSlider.disabled = false;
+    }).catch(function (err) {
+      volumeSlider.disabled = true;
+      mediaStatus.textContent = "Couldn't read volume: " + (err.message || err);
+    });
+  }
+  volumeSlider.addEventListener("input", function () { volumeValue.textContent = volumeSlider.value; });
+  // "change" fires when the finger lifts, so the PC gets one command per adjustment, not a flood.
+  volumeSlider.addEventListener("change", function () {
+    LinkSuite.setVolume({ level: parseInt(volumeSlider.value, 10) }).then(function (res) {
+      volumeValue.textContent = res.muted ? res.level + " (muted)" : res.level;
+    }).catch(function (err) {
+      mediaStatus.textContent = "Couldn't change volume: " + (err.message || err);
+      loadVolume();
     });
   });
 

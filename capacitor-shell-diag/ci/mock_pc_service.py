@@ -31,6 +31,8 @@ PORT = 52122
 DEVICE_ID = "mock-pc-ci"
 AUTH_TOKEN = "mock-permanent-token"   # issued at pairing; never expires, like the real service
 brightness_level = 60
+volume_level = 40
+volume_muted = False
 
 # Reused as an opaque test payload for both the screenshot.result and the
 # webcam binary-stream test frame -- a real 1x1 PNG; what matters for these
@@ -379,6 +381,19 @@ def handle(conn):
                 f.write((json.dumps(resp) + "\n").encode("utf-8"))
                 f.flush()
                 print(f"MOCKPC SENT media.result action={action} (not executed - test double)", flush=True)
+
+            elif msg["type"] in ("media.volume.get", "media.volume.set"):
+                global volume_level, volume_muted
+                if msg["type"] == "media.volume.set":
+                    volume_level = max(0, min(100, int(msg.get("payload", {}).get("level", volume_level))))
+                    if volume_level > 0:
+                        volume_muted = False
+                resp = {"type": "media.volume", "id": msg.get("id"),
+                        "ts": int(time.time() * 1000),
+                        "payload": {"level": volume_level, "muted": volume_muted}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT media.volume level={volume_level}", flush=True)
 
             elif msg["type"] in ("display.brightness.get", "display.brightness.set"):
                 global brightness_level

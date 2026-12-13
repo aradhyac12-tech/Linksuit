@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using LinkSuite.Service.Core;
+using NAudio.CoreAudioApi;
 
 namespace LinkSuite.Service.Platform;
 
@@ -58,6 +59,50 @@ internal static class MediaControl
         catch (Exception ex)
         {
             Log.Error($"MediaControl action '{action}' failed: {ex.Message}");
+        }
+    }
+
+    // ---------------------------------------------------------------- absolute volume (for the slider)
+    //
+    // volumeUp/volumeDown above move the OS volume by whatever step Windows uses for a media key press
+    // (often 2%), which is fine for a +/- button but can't back a slider that needs to show and set an
+    // exact position. This uses the master endpoint volume directly instead of synthesizing key presses.
+
+    public static int GetVolumePercent()
+    {
+        using var device = DefaultRenderDevice();
+        if (device == null) return 0;
+        return (int)Math.Round(device.AudioEndpointVolume.MasterVolumeLevelScalar * 100);
+    }
+
+    public static bool IsMuted()
+    {
+        using var device = DefaultRenderDevice();
+        return device?.AudioEndpointVolume.Mute ?? false;
+    }
+
+    public static void SetVolumePercent(int percent)
+    {
+        using var device = DefaultRenderDevice();
+        if (device == null) return;
+        var scalar = Math.Clamp(percent, 0, 100) / 100f;
+        device.AudioEndpointVolume.MasterVolumeLevelScalar = scalar;
+        if (scalar > 0 && device.AudioEndpointVolume.Mute) device.AudioEndpointVolume.Mute = false;
+    }
+
+    private static MMDevice? DefaultRenderDevice()
+    {
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            return enumerator.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia)
+                ? enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia)
+                : null;
+        }
+        catch (Exception ex)
+        {
+            Log.Info($"MediaControl: could not open the default playback device ({ex.Message})");
+            return null;
         }
     }
 }

@@ -18,12 +18,13 @@ internal sealed class InlineStream(PeerConnection conn, string type, int minGapM
     {
         _batch.Write(buffer, offset + 5, count - 5);
         if (_batch.Length < batchBytes) return;
-        if (_clock.ElapsedMilliseconds - _last >= minGapMs)
-        {
-            _last = _clock.ElapsedMilliseconds;
-            conn.SendAsync(type, new JsonObject { ["data"] = Convert.ToBase64String(_batch.ToArray()) })
-                .GetAwaiter().GetResult(); // throwing here ends the capture session
-        }
+        // Bug fixed here: this used to clear the batch unconditionally once it reached batchBytes, even
+        // when the minGapMs check below said "not yet" - silently discarding that audio/video instead of
+        // sending it on the next call once enough time had passed. Now it only ever clears what it sent.
+        if (_clock.ElapsedMilliseconds - _last < minGapMs) return;
+        _last = _clock.ElapsedMilliseconds;
+        conn.SendAsync(type, new JsonObject { ["data"] = Convert.ToBase64String(_batch.ToArray()) })
+            .GetAwaiter().GetResult(); // throwing here ends the capture session
         _batch.SetLength(0);
     }
 

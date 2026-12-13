@@ -509,14 +509,52 @@ class LinkSuitePlugin : Plugin() {
     }
 
     private fun handleMediaEnvelope(envelope: JSONObject) {
-        if (envelope.getString("type") != "media.result") return
-        val call = pendingMedia.remove(envelope.optString("id")) ?: return
-        val payload = envelope.getJSONObject("payload")
-        val ret = JSObject()
-        ret.put("ok", payload.optBoolean("ok", false))
-        ret.put("action", payload.optString("action"))
-        if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error", "unknown error"))
-        call.resolve(ret)
+        when (envelope.getString("type")) {
+            "media.result" -> {
+                val call = pendingMedia.remove(envelope.optString("id")) ?: return
+                val payload = envelope.getJSONObject("payload")
+                val ret = JSObject()
+                ret.put("ok", payload.optBoolean("ok", false))
+                ret.put("action", payload.optString("action"))
+                if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error", "unknown error"))
+                call.resolve(ret)
+            }
+            "media.volume" -> {
+                val payload = envelope.getJSONObject("payload")
+                val ret = JSObject()
+                ret.put("level", payload.optInt("level", 0))
+                ret.put("muted", payload.optBoolean("muted", false))
+                pendingMedia.remove(envelope.optString("id"))?.resolve(ret)
+            }
+        }
+    }
+
+    // Absolute volume level (0-100), backing a real slider rather than the +/- step buttons above.
+    @PluginMethod
+    fun getVolume(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) { call.reject("Not connected to the PC right now - it reconnects automatically."); return }
+        val id = UUID.randomUUID().toString()
+        pendingMedia[id] = call
+        client.send("media.volume.get", JSONObject(), id)
+        scope.launch {
+            kotlinx.coroutines.delay(5_000)
+            pendingMedia.remove(id)?.reject("The PC didn't confirm. Check that LinkSuite is running.")
+        }
+    }
+
+    @PluginMethod
+    fun setVolume(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) { call.reject("Not connected to the PC right now - it reconnects automatically."); return }
+        val level = call.getInt("level") ?: run { call.reject("Missing level"); return }
+        val id = UUID.randomUUID().toString()
+        pendingMedia[id] = call
+        client.send("media.volume.set", JSONObject().put("level", level), id)
+        scope.launch {
+            kotlinx.coroutines.delay(5_000)
+            pendingMedia.remove(id)?.reject("The PC didn't confirm. Check that LinkSuite is running.")
+        }
     }
 
     // ---- PC file browser: list/search/open/delete, and pulling an arbitrary file to this phone ----

@@ -38,6 +38,16 @@ internal sealed class MicSession : IDisposable
 
     public static (MicSession? Session, string Error) TryOpen()
     {
+        // Windows' per-app microphone privacy setting is the single most common cause of "it says the
+        // mic is in use, but there's no sound": when access for desktop apps is turned off, WASAPI's
+        // capture device still opens successfully and StartRecording() doesn't throw - it just hands
+        // back a stream of silent (all-zero) buffers forever, with no error anywhere. Checking this
+        // consent flag up front turns that into an error the phone actually shows, instead of a
+        // capture session that looks healthy end to end but carries nothing.
+        if (MicrophonePrivacyBlocked())
+            return (null, "Windows is blocking microphone access for desktop apps. Open Settings > " +
+                          "Privacy & security > Microphone and turn on \"Let desktop apps access your microphone\".");
+
         MMDevice? device = null;
         try
         {
@@ -80,6 +90,31 @@ internal sealed class MicSession : IDisposable
         finally
         {
             Dispose();
+        }
+    }
+
+    // Registry flag Windows itself maintains for the "classic apps" (Win32) bucket of the microphone
+    // privacy toggle. "Deny" (or the key being absent, which some Windows builds use to mean the same
+    // thing) blocks every non-UWP app, this one included; anything else (notably "Allow") is fine.
+    private static bool MicrophonePrivacyBlocked()
+    {
+        try
+        {
+            const string root = @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+            // "Let desktop apps access your microphone" - the toggle that actually governs this app.
+            using (var nonPackaged = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(root + @"\NonPackaged"))
+            {
+                if (nonPackaged?.GetValue("Value") is string v)
+                    return v.Equals("Deny", StringComparison.OrdinalIgnoreCase);
+            }
+            // Older Windows builds, or this one without the NonPackaged split: fall back to the
+            // device-wide "Allow apps to access your microphone" master switch.
+            using var master = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(root);
+            return master?.GetValue("Value") is string mv && mv.Equals("Deny", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false; // can't tell; let WasapiCapture try rather than block on an inconclusive check
         }
     }
 

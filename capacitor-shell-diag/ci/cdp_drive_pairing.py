@@ -449,6 +449,24 @@ def main():
         sys.exit(1)
     print("MEDIA CONTROL ROUND TRIP CONFIRMED", flush=True)
 
+    volume_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.setVolume({level:77}).then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    volume_value = volume_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(volume_value, str) or '"level":77' not in volume_value.replace(" ", ""):
+        print(f"FAILED: setVolume round trip did not match: {volume_resp!r}", flush=True)
+        sys.exit(1)
+    volume_get_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.getVolume().then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    volume_get_value = volume_get_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(volume_get_value, str) or '"level":77' not in volume_get_value.replace(" ", ""):
+        print(f"FAILED: getVolume did not reflect the level just set: {volume_get_resp!r}", flush=True)
+        sys.exit(1)
+    print("VOLUME SLIDER (set + get) ROUND TRIP CONFIRMED", flush=True)
+
     # 17. PC file browser: list, search, open, delete, and pull a file (which
     # arrives through the same file.offer/file.chunk path already proven above).
     list_resp = eval_js(

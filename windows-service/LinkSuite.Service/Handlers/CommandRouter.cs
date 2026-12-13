@@ -160,6 +160,26 @@ internal sealed class CommandRouter
                     break;
                 }
 
+                case "media.volume.get":
+                    await conn.TrySendAsync("media.volume", await Task.Run(() => new JsonObject
+                    {
+                        ["level"] = MediaControl.GetVolumePercent(),
+                        ["muted"] = MediaControl.IsMuted()
+                    }), env.Id);
+                    break;
+
+                case "media.volume.set":
+                {
+                    var level = env.Payload["level"]?.GetValue<int>() ?? -1;
+                    if (level >= 0) await Task.Run(() => MediaControl.SetVolumePercent(level));
+                    await conn.TrySendAsync("media.volume", await Task.Run(() => new JsonObject
+                    {
+                        ["level"] = MediaControl.GetVolumePercent(),
+                        ["muted"] = MediaControl.IsMuted()
+                    }), env.Id);
+                    break;
+                }
+
                 default:
                     Log.Info($"Ignoring unknown message type '{env.Type}'");
                     break;
