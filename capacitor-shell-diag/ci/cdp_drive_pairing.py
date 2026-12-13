@@ -115,7 +115,26 @@ def main():
         await_promise=True,
     )
     print("SET CLIPBOARD (debug helper):", json.dumps(set_clip), flush=True)
-    time.sleep(0.5)
+
+    # Wait for the real "connected" state instead of a flat sleep - the previous fixed 0.5s guess
+    # was tight enough that routine app-startup cost (a newly added library, a slower CI runner,
+    # etc.) could tip it over and fail pushClipboard with "Not connected" even though the connection
+    # itself was fine and just needed another few hundred ms. Up to 10s, polling every 250ms.
+    connected = False
+    for _ in range(40):
+        state_resp = eval_js(
+            "Capacitor.Plugins.LinkSuite.getConnectionState().then(r => JSON.stringify(r))",
+            await_promise=True,
+        )
+        state_value = state_resp.get("result", {}).get("result", {}).get("value", "")
+        if '"state":"connected"' in state_value.replace(" ", ""):
+            connected = True
+            break
+        time.sleep(0.25)
+    if not connected:
+        print(f"FAILED: connection never reached 'connected' state within 10s: {state_resp!r}", flush=True)
+        sys.exit(1)
+    print("CONNECTION REACHED 'connected' STATE CONFIRMED", flush=True)
 
     push_resp = eval_js(
         "Capacitor.Plugins.LinkSuite.pushClipboard().then(r => JSON.stringify(r))",
