@@ -78,12 +78,25 @@
 
         <!-- The persistent PC connection itself: a foreground service so the link (and its own
              reconnect loop) survives the app being closed/backgrounded, not just the Activity's
-             own process lifetime. connectedDevice type: no daily running-time quota, unlike
-             dataSync, which matters here since this is meant to run continuously. -->
+             own process lifetime.
+
+             specialUse, not connectedDevice: connectedDevice looked like the natural fit for an
+             ongoing link to another device, but Android 14+ requires the app to also hold
+             BLUETOOTH_CONNECT, NEARBY_WIFI_DEVICES or UWB_RANGING (or be associated via
+             CompanionDeviceManager) before startForeground() with that type is allowed - none of
+             which apply here (this talks to the PC over a plain TLS socket, nothing Bluetooth/UWB/
+             nearby-devices related) - so it threw and crashed the service (and the whole app
+             process with it) the instant connect() tried to start it. specialUse has no such
+             permission requirement and, unlike dataSync, no daily running-time cap either, which
+             is exactly what a "stay connected indefinitely" service needs. -->
         <service
             android:name="com.linksuite.app.transport.LinkSuiteConnectionService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the persistent, paired connection to the user's PC alive (clipboard sync, file transfer, remote control) while the app is closed." />
+        </service>
 
         <receiver
             android:name="com.linksuite.app.transport.BootReceiver"
@@ -109,7 +122,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />

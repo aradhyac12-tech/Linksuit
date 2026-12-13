@@ -36,9 +36,16 @@ class LinkSuiteConnectionService : Service() {
         private const val NOTIFICATION_ID = 7001
 
         fun start(context: Context) {
-            val intent = Intent(context, LinkSuiteConnectionService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
-            else context.startService(intent)
+            // Called synchronously from LinkSuitePlugin.beginConnect() on the main thread: if the
+            // platform refuses to start a foreground service right now for any reason (background-
+            // start restrictions, a device-specific policy), that must not crash the whole app - the
+            // plugin's own direct PeerClient connection still works without this background service,
+            // it just won't survive the app being closed.
+            try {
+                val intent = Intent(context, LinkSuiteConnectionService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+                else context.startService(intent)
+            } catch (_: Exception) {}
         }
 
         fun stop(context: Context) {
@@ -52,8 +59,22 @@ class LinkSuiteConnectionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureChannel()
-        startForegroundCompat(notificationFor(PeerClient.State.CONNECTING))
+        // startForeground() is the one call here that can throw for reasons entirely outside this
+        // code's control (a foreground-service-type restriction on some future OS version, a
+        // manufacturer-specific battery-saver policy, etc.) - and because this runs on the main
+        // thread synchronously from LinkSuitePlugin.beginConnect(), any uncaught exception here
+        // doesn't just fail silently, it crashes the whole app process the instant the user taps
+        // Connect. The whole point of this service is to make the connection MORE reliable, so it
+        // must never be the thing that takes the app down; if it can't become a foreground service
+        // for any reason, give up on the persistent-background part only and let the plugin's own
+        // direct (foreground-only) PeerClient connection still work exactly as it did before.
+        try {
+            ensureChannel()
+            startForegroundCompat(notificationFor(PeerClient.State.CONNECTING))
+        } catch (e: Exception) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         if (PairingStore(this).getPairedPeer() == null) {
             // Nothing to stay connected to (e.g. survived a stray start after "forget pairing").
@@ -104,13 +125,20 @@ class LinkSuiteConnectionService : Service() {
     }
 
     private fun startForegroundCompat(notification: Notification) {
-        // connectedDevice, not dataSync: dataSync-type foreground services are capped by Android 14+
-        // to a running budget of a few hours per day, which is fine for a one-off transfer but would
-        // silently cut this connection off partway through the day - exactly what this service
-        // exists to avoid. connectedDevice has no such quota and is the type meant for an ongoing
-        // link to another device, which is exactly what this is.
+        // specialUse, not dataSync or connectedDevice:
+        //  - dataSync-type foreground services are capped by Android 14+ to a running budget of a
+        //    few hours per day, which is fine for a one-off transfer but would silently cut this
+        //    connection off partway through the day - exactly what this service exists to avoid.
+        //  - connectedDevice looks like the natural fit for "a connection to another device" but
+        //    Android 14+ refuses startForeground() with that type unless the app also holds
+        //    BLUETOOTH_CONNECT, NEARBY_WIFI_DEVICES or UWB_RANGING (or has a CompanionDeviceManager
+        //    association) - none of which apply to a plain TLS socket to a paired PC, so it threw
+        //    immediately and crashed the whole app the instant connect() tried to start this service.
+        // specialUse has no running-time cap and no extra permission beyond declaring the subtype
+        // property in the manifest, which is exactly what this (a persistent link that doesn't fit
+        // any of the other categories) needs.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
