@@ -188,6 +188,20 @@ def main():
         sys.exit(1)
     print("INBOUND FILE RECEIVE (PC -> phone) CONFIRMED IN UI", flush=True)
 
+    # The receive above should have driven FileTransferService's foreground notification for the
+    # duration of the transfer. The transfer is already finished by the time we get here (it's a
+    # small test file), so the notification has likely already been dismissed - what this checks is
+    # that the channel it posts to was actually created, which only happens on a real post. That's
+    # enough to prove the service genuinely ran rather than just compiling cleanly.
+    notif_dump = subprocess.run(
+        ["adb", "shell", "dumpsys", "notification", "--noredact"],
+        capture_output=True, text=True
+    ).stdout
+    if "linksuite_file_transfer" not in notif_dump:
+        print("FAILED: FileTransferService's notification channel never showed up in dumpsys notification", flush=True)
+        sys.exit(1)
+    print("FILE TRANSFER FOREGROUND NOTIFICATION CHANNEL CONFIRMED", flush=True)
+
     # 8. Open a meeting link on the PC.
     meeting_resp = eval_js(
         "Capacitor.Plugins.LinkSuite.openMeetingLink({url:'https://example.com/ci-meeting'})"

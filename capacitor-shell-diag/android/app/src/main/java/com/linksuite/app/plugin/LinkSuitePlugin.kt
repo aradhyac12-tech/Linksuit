@@ -1040,8 +1040,10 @@ class LinkSuitePlugin : Plugin() {
         // 4 MB per-line cap once base64-encoded (~1.37 MB per chunk).
         val chunkSize = 1024 * 1024
         var offset = 0
+        com.linksuite.app.transfer.FileTransferService.reportStart(context, transferId, name, "send", bytes.size.toLong())
         if (bytes.isEmpty()) {
             client.send("file.chunk", JSONObject().put("transferId", transferId).put("data", "").put("final", true))
+            com.linksuite.app.transfer.FileTransferService.reportFinish(context, transferId, name)
             return
         }
         while (offset < bytes.size) {
@@ -1058,7 +1060,9 @@ class LinkSuitePlugin : Plugin() {
                 put("direction", "send"); put("name", name)
                 put("bytes", offset.toLong()); put("total", bytes.size.toLong())
             })
+            com.linksuite.app.transfer.FileTransferService.reportProgress(context, transferId, name, "send", offset.toLong(), bytes.size.toLong())
         }
+        com.linksuite.app.transfer.FileTransferService.reportFinish(context, transferId, name)
     }
 
     private fun handleFileEnvelope(client: PeerClient, envelope: JSONObject) {
@@ -1071,8 +1075,10 @@ class LinkSuitePlugin : Plugin() {
                 val name = payload.getString("name")
                 val transferId = envelope.getString("id")
                 val stream = openDownloadStream(name)
-                incomingTransfers[transferId] = InTransfer(name, stream, payload.optLong("size", 0))
+                val totalSize = payload.optLong("size", 0)
+                incomingTransfers[transferId] = InTransfer(name, stream, totalSize)
                 client.send("file.ack", JSONObject().put("accepted", true).put("forSend", true), id = transferId)
+                com.linksuite.app.transfer.FileTransferService.reportStart(context, transferId, name, "receive", totalSize)
             }
             "file.chunk" -> {
                 val payload = envelope.getJSONObject("payload")
@@ -1085,12 +1091,14 @@ class LinkSuitePlugin : Plugin() {
                     put("direction", "receive"); put("name", t.name)
                     put("bytes", t.received); put("total", t.totalSize)
                 })
+                com.linksuite.app.transfer.FileTransferService.reportProgress(context, id, t.name, "receive", t.received, t.totalSize)
                 if (payload.getBoolean("final")) {
                     t.stream?.close()
                     incomingTransfers.remove(id)
                     val data = JSObject()
                     data.put("name", t.name)
                     notifyListeners("fileReceived", data)
+                    com.linksuite.app.transfer.FileTransferService.reportFinish(context, id, t.name)
                 }
             }
         }

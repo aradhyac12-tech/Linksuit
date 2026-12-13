@@ -68,6 +68,13 @@
             android:name="com.linksuite.app.screenshare.ScreenShareService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <!-- File send/receive: a foreground service with an ongoing progress notification so a
+             transfer keeps going (and stays visible) while the app is backgrounded. -->
+        <service
+            android:name="com.linksuite.app.transfer.FileTransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
     <!-- Permissions (matching the native LinkSuite app's PERMISSIONS.md).
