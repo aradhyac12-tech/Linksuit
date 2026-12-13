@@ -18,7 +18,12 @@ DEVTOOLS_PORT = 9333
 
 
 def adb(*args):
-    return subprocess.run(["adb"] + list(args), capture_output=True, text=True, check=True).stdout
+    # A generous but finite timeout: adb occasionally goes briefly unresponsive right after an
+    # app/process lifecycle event (am force-stop, am start) while it re-establishes its connection
+    # to the device - without a timeout, a subprocess.run() here can hang indefinitely and the whole
+    # CI job just silently stops producing output until the runner's own watchdog kills it, which is
+    # exactly what happened before this was added (no error, no traceback, just a dead step).
+    return subprocess.run(["adb"] + list(args), capture_output=True, text=True, check=True, timeout=20).stdout
 
 
 PACKAGE = "com.linksuite.companionshell"
@@ -542,13 +547,27 @@ def main():
     # notification is still showing (i.e. LinkSuiteConnectionService, and the PeerClient inside it,
     # are still alive), then relaunch and confirm the UI sees "connected" state immediately rather
     # than cycling through "connecting"/"reconnecting" again.
+    def dumpsys_retrying(*args, attempts=3, timeout=15):
+        # adb occasionally goes briefly unresponsive right after a lifecycle event like
+        # am force-stop while it re-establishes its connection to the device. Without a timeout
+        # and a retry, a hung dumpsys call here previously killed the whole CI job silently (no
+        # error, no traceback - the step just stopped producing output until the runner's own
+        # watchdog cut it off).
+        last_err = None
+        for attempt in range(attempts):
+            try:
+                return subprocess.run(["adb"] + list(args), capture_output=True, text=True, timeout=timeout).stdout
+            except subprocess.TimeoutExpired as e:
+                last_err = e
+                print(f"(dumpsys {' '.join(args)} timed out, attempt {attempt + 1}/{attempts} - retrying)", flush=True)
+                time.sleep(1)
+        print(f"FAILED: adb dumpsys {' '.join(args)} kept timing out: {last_err}", flush=True)
+        sys.exit(1)
+
     adb("shell", "am", "force-stop", PACKAGE)
     time.sleep(2)
 
-    notif_dump_after_kill = subprocess.run(
-        ["adb", "shell", "dumpsys", "notification", "--noredact"],
-        capture_output=True, text=True
-    ).stdout
+    notif_dump_after_kill = dumpsys_retrying("shell", "dumpsys", "notification", "--noredact")
     if "linksuite_connection" not in notif_dump_after_kill:
         print("FAILED: the persistent connection notification disappeared when the app was force-"
               "stopped - the connection is not surviving the app being closed", flush=True)
@@ -558,10 +577,7 @@ def main():
     # No package filter: with one, dumpsys activity services has been observed to come back empty
     # right after a force-stop/relaunch even while the service (and its notification, just
     # confirmed above) is genuinely still alive - the unfiltered dump reliably lists it by class name.
-    services_dump = subprocess.run(
-        ["adb", "shell", "dumpsys", "activity", "services"],
-        capture_output=True, text=True
-    ).stdout
+    services_dump = dumpsys_retrying("shell", "dumpsys", "activity", "services")
     if "LinkSuiteConnectionService" not in services_dump:
         print("FAILED: LinkSuiteConnectionService is not listed as running after the app was "
               f"force-stopped: {services_dump!r}", flush=True)
