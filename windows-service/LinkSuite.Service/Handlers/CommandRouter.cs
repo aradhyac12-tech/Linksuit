@@ -78,6 +78,20 @@ internal sealed class CommandRouter
                     StopMic();
                     break;
 
+                case "media.control":
+                {
+                    var action = env.Payload.GetString("action") ?? "";
+                    var error = MediaControl.Validate(action);
+                    if (error == null) await Task.Run(() => MediaControl.Execute(action));
+                    await conn.TrySendAsync("media.result", new JsonObject
+                    {
+                        ["ok"] = error == null,
+                        ["action"] = action,
+                        ["error"] = error
+                    }, env.Id);
+                    break;
+                }
+
                 default:
                     Log.Info($"Ignoring unknown message type '{env.Type}'");
                     break;

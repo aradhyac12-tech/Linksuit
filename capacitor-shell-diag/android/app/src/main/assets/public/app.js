@@ -454,6 +454,19 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
+  // ---- Media controls ----
+  var mediaStatus = document.getElementById("mediaStatus");
+  Array.prototype.forEach.call(document.querySelectorAll("[data-media]"), function (btn) {
+    btn.addEventListener("click", function () {
+      var action = btn.getAttribute("data-media");
+      LinkSuite.mediaControl({ action: action }).then(function (res) {
+        mediaStatus.textContent = res.ok ? "" : (res.error || "The PC refused that action.");
+      }).catch(function (err) {
+        mediaStatus.textContent = "Failed: " + (err.message || err);
+      });
+    });
+  });
+
   refreshPairedState();
 
   // Pairing is permanent: if this phone is already paired, connect straight away - no button press,

@@ -387,6 +387,7 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("stats") { envelope -> handleStatsEnvelope(envelope) }
         client.onMessage("terminal") { envelope -> handleTerminalEnvelope(envelope) }
         client.onMessage("power") { envelope -> handlePowerEnvelope(envelope) }
+        client.onMessage("media") { envelope -> handleMediaEnvelope(envelope) }
         client.onMessage("display") { envelope -> handleDisplayEnvelope(envelope) }
         client.connect()
         peerClient = client
@@ -435,6 +436,44 @@ class LinkSuitePlugin : Plugin() {
     private fun handlePowerEnvelope(envelope: JSONObject) {
         if (envelope.getString("type") != "power.result") return
         val call = pendingPower.remove(envelope.optString("id")) ?: return
+        val payload = envelope.getJSONObject("payload")
+        val ret = JSObject()
+        ret.put("ok", payload.optBoolean("ok", false))
+        ret.put("action", payload.optString("action"))
+        if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error", "unknown error"))
+        call.resolve(ret)
+    }
+
+    // ---- System media controls (volume, play/pause, next/previous) ----
+    // Fire-and-forget from the UI's point of view (buttons don't wait on a reply), but still
+    // round-tripped through the PC so the UI can show "no response" if LinkSuite isn't running.
+
+    private val pendingMedia = java.util.concurrent.ConcurrentHashMap<String, PluginCall>()
+
+    @PluginMethod
+    fun mediaControl(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) {
+            call.reject("Not connected to the PC right now - it reconnects automatically.")
+            return
+        }
+        val action = call.getString("action")
+        if (action == null || action !in listOf("volumeUp", "volumeDown", "mute", "playPause", "next", "previous")) {
+            call.reject("Unknown media action")
+            return
+        }
+        val id = UUID.randomUUID().toString()
+        pendingMedia[id] = call
+        client.send("media.control", JSONObject().put("action", action), id)
+        scope.launch {
+            kotlinx.coroutines.delay(5_000)
+            pendingMedia.remove(id)?.reject("The PC didn't confirm. Check that LinkSuite is running.")
+        }
+    }
+
+    private fun handleMediaEnvelope(envelope: JSONObject) {
+        if (envelope.getString("type") != "media.result") return
+        val call = pendingMedia.remove(envelope.optString("id")) ?: return
         val payload = envelope.getJSONObject("payload")
         val ret = JSObject()
         ret.put("ok", payload.optBoolean("ok", false))

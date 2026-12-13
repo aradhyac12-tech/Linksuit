@@ -243,6 +243,17 @@ def handle(conn):
                 f.flush()
                 print(f"MOCKPC SENT power.result action={action} (not executed - test double)", flush=True)
 
+            elif msg["type"] == "media.control":
+                action = msg.get("payload", {}).get("action")
+                ok = action in ("volumeUp", "volumeDown", "mute", "playPause", "next", "previous")
+                resp = {"type": "media.result", "id": msg.get("id"),
+                        "ts": int(time.time() * 1000),
+                        "payload": {"ok": ok, "action": action} if ok
+                                   else {"ok": False, "action": action, "error": "Unknown media action"}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT media.result action={action} (not executed - test double)", flush=True)
+
             elif msg["type"] in ("display.brightness.get", "display.brightness.set"):
                 global brightness_level
                 if msg["type"] == "display.brightness.set":

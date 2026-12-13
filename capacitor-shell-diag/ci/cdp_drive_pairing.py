@@ -421,6 +421,19 @@ def main():
         sys.exit(1)
     print("REMOTE TERMINAL (command sent, PC's output returned) CONFIRMED", flush=True)
 
+    # 16. Media controls: confirm the plugin round trip for a representative
+    # action (the mock doesn't actually press a key, just echoes ok/action).
+    media_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.mediaControl({action:'playPause'})"
+        ".then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    media_value = media_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(media_value, str) or '"ok":true' not in media_value.replace(" ", ""):
+        print(f"FAILED: media control round trip did not match: {media_resp!r}", flush=True)
+        sys.exit(1)
+    print("MEDIA CONTROL ROUND TRIP CONFIRMED", flush=True)
+
 
 if __name__ == "__main__":
     main()
