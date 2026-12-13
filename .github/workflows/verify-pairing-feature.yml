@@ -66,6 +66,7 @@ jobs:
         working-directory: capacitor-shell-diag/ci
         run: |
           nohup python3 mock_pc_service.py mock.crt mock.key > mockpc.log 2>&1 &
+          echo $! > mockpc.pid
           sleep 1
           cat mockpc.log
 
@@ -107,6 +108,16 @@ jobs:
           cat mockpc.log || true
           echo "===== crash check ====="
           grep -iE "FATAL|AndroidRuntime: FATAL|has died" full-logcat.txt || echo "none found"
+
+      - name: Stop mock PC service
+        # Must happen before the release upload below: mock_pc_service.py runs in the background and
+        # keeps appending to mockpc.log, so uploading it while still running races the file's own size
+        # ("request body larger than specified content length") and silently drops the whole release,
+        # since "gh release create" is intentionally best-effort ("|| true") here. Killing it first makes
+        # the file's size stable before it's read for upload.
+        if: always()
+        working-directory: capacitor-shell-diag/ci
+        run: kill "$(cat mockpc.pid)" 2>/dev/null || true
 
       - name: Publish evidence
         if: always()
