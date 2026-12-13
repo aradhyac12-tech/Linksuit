@@ -552,20 +552,23 @@ def main():
         sys.exit(1)
     print("NOW PLAYING MEDIA NOTIFICATION CONFIRMED", flush=True)
 
-    # 16b. The connection must survive the app being closed outright, and reopening the app must
-    # reattach to that still-live connection instead of reconnecting from scratch. This is the
-    # actual regression test for "loses connection instantly after closing the app" / "should
-    # always be connected" / "reconnects too much time even if paired": force-stop the whole
-    # process (not just background it - force-stop is what proves the *process*, not just the
-    # Activity, survives only because of the foreground service), confirm the PC-connection
-    # notification is still showing (i.e. LinkSuiteConnectionService, and the PeerClient inside it,
-    # are still alive), then relaunch and confirm the UI sees "connected" state immediately rather
-    # than cycling through "connecting"/"reconnecting" again.
+    # 16b. The connection must survive the app being closed (backgrounded/swiped away), and
+    # reopening the app must reattach to that still-live connection instead of reconnecting from
+    # scratch. This is the actual regression test for "loses connection instantly after closing the
+    # app" / "should always be connected" / "reconnects too much time even if paired".
+    #
+    # IMPORTANT: this must simulate the app being *closed by the user* (home + swipe from Recents),
+    # not `am force-stop`. force-stop is a deliberate, total kill - it tears down every component of
+    # a process unconditionally, foreground services included, by design, with no exception for any
+    # app (this was tried first and reliably broke the connection, which is correct Android behavior,
+    # not a bug: nothing survives force-stop, and testing otherwise was testing the wrong scenario).
+    # The real equivalent of a swipe-away is `am kill`, which Android explicitly defines as *skipping*
+    # any process that hosts a foreground service - so it's a no-op here if (and only if) the
+    # always-on connection service is actually doing its job. That's the real regression test.
     def dumpsys_retrying(*args, attempts=3, timeout=15):
-        # adb occasionally goes briefly unresponsive right after a lifecycle event like
-        # am force-stop while it re-establishes its connection to the device. Without a timeout
-        # and a retry, a hung dumpsys call here previously killed the whole CI job silently (no
-        # error, no traceback - the step just stopped producing output until the runner's own
+        # adb occasionally goes briefly unresponsive right after a lifecycle event. Without a
+        # timeout and a retry, a hung dumpsys call here previously killed the whole CI job silently
+        # (no error, no traceback - the step just stopped producing output until the runner's own
         # watchdog cut it off).
         last_err = None
         for attempt in range(attempts):
@@ -578,25 +581,27 @@ def main():
         print(f"FAILED: adb dumpsys {' '.join(args)} kept timing out: {last_err}", flush=True)
         sys.exit(1)
 
-    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")  # leave the app, like swiping away would start with
+    time.sleep(1)
+    adb("shell", "am", "kill", PACKAGE)  # a no-op against a process with a foreground service
     time.sleep(2)
 
     notif_dump_after_kill = dumpsys_retrying("shell", "dumpsys", "notification", "--noredact")
     if "linksuite_connection" not in notif_dump_after_kill:
-        print("FAILED: the persistent connection notification disappeared when the app was force-"
-              "stopped - the connection is not surviving the app being closed", flush=True)
+        print("FAILED: the persistent connection notification disappeared when the app was closed "
+              "- the connection is not surviving the app being closed", flush=True)
         sys.exit(1)
-    print("CONNECTION NOTIFICATION SURVIVED FORCE-STOP CONFIRMED", flush=True)
+    print("CONNECTION NOTIFICATION SURVIVED APP CLOSE CONFIRMED", flush=True)
 
-    # No package filter: with one, dumpsys activity services has been observed to come back empty
-    # right after a force-stop/relaunch even while the service (and its notification, just
-    # confirmed above) is genuinely still alive - the unfiltered dump reliably lists it by class name.
+    # No package filter: with one, dumpsys activity services has intermittently come back empty
+    # right after a lifecycle event even while the service (and its notification, just confirmed
+    # above) is genuinely still alive - the unfiltered dump reliably lists it by class name.
     services_dump = dumpsys_retrying("shell", "dumpsys", "activity", "services")
     if "LinkSuiteConnectionService" not in services_dump:
         print("FAILED: LinkSuiteConnectionService is not listed as running after the app was "
-              f"force-stopped: {services_dump!r}", flush=True)
+              f"closed: {services_dump!r}", flush=True)
         sys.exit(1)
-    print("CONNECTION SERVICE STILL RUNNING AFTER FORCE-STOP CONFIRMED", flush=True)
+    print("CONNECTION SERVICE STILL RUNNING AFTER APP CLOSE CONFIRMED", flush=True)
 
     # -W (wait for launch to actually complete) and a settle sleep, mirroring the very first launch
     # at the top of this script - omitting both here is the likely cause of two prior CI runs dying
