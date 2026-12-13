@@ -29,6 +29,8 @@ import uuid
 HOST = "0.0.0.0"
 PORT = 52122
 DEVICE_ID = "mock-pc-ci"
+AUTH_TOKEN = "mock-permanent-token"   # issued at pairing; never expires, like the real service
+brightness_level = 60
 
 # Reused as an opaque test payload for both the screenshot.result and the
 # webcam binary-stream test frame -- a real 1x1 PNG; what matters for these
@@ -95,11 +97,26 @@ def handle(conn):
                 "type": "pair.accept",
                 "id": str(uuid.uuid4()),
                 "ts": int(time.time() * 1000),
-                "payload": {"deviceId": DEVICE_ID},
+                "payload": {"deviceId": DEVICE_ID, "authToken": AUTH_TOKEN},
             }
             f.write((json.dumps(resp) + "\n").encode("utf-8"))
             f.flush()
             return  # pairing connection closes after this, same as PairingClient expects
+
+        # Persistent channel: the first message must be auth.hello carrying the permanent token.
+        if msg["type"] == "auth.hello":
+            if msg.get("payload", {}).get("token") != AUTH_TOKEN:
+                reject = {"type": "auth.reject", "id": str(uuid.uuid4()),
+                          "ts": int(time.time() * 1000), "payload": {"reason": "unknown-device"}}
+                f.write((json.dumps(reject) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT auth.reject", flush=True)
+                return
+            ok = {"type": "auth.ok", "id": str(uuid.uuid4()),
+                  "ts": int(time.time() * 1000), "payload": {"deviceId": DEVICE_ID}}
+            f.write((json.dumps(ok) + "\n").encode("utf-8"))
+            f.flush()
+            print("MOCKPC SENT auth.ok", flush=True)
 
         # Otherwise: this is the persistent peer channel.
         # Send a clipboard.push to the phone shortly after connecting, to prove
@@ -164,21 +181,7 @@ def handle(conn):
         # happened to send something else first, which is why this went
         # unnoticed.
         def dispatch(msg):
-            if msg["type"] == "pair.resume":
-                # Real LinkServerHost.cs honors this forever (PairingStore has
-                # no expiry) for any deviceId it already issued - mirror that
-                # here rather than modeling an expiry this mock doesn't have
-                # either.
-                resp = {
-                    "type": "pair.resumed",
-                    "id": str(uuid.uuid4()),
-                    "ts": int(time.time() * 1000),
-                    "payload": {"ok": msg.get("payload", {}).get("deviceId") == DEVICE_ID},
-                }
-                f.write((json.dumps(resp) + "\n").encode("utf-8"))
-                f.flush()
-                print("MOCKPC SENT pair.resumed", flush=True)
-            elif msg["type"] == "file.ack":
+            if msg["type"] == "file.ack":
                 with file_lock:
                     if msg.get("id") == pending_file_ack.get("id") and msg.get("payload", {}).get("accepted"):
                         content = pending_file_ack["content"]
@@ -223,6 +226,33 @@ def handle(conn):
                             f"bytes={len(entry['data'])} content={entry['data']!r}",
                             flush=True,
                         )
+
+            elif msg["type"] == "ping":
+                f.write((json.dumps({"type": "pong", "id": str(uuid.uuid4()),
+                                     "ts": int(time.time() * 1000), "payload": {}}) + "\n").encode("utf-8"))
+                f.flush()
+
+            elif msg["type"] == "power.action":
+                action = msg.get("payload", {}).get("action")
+                ok = action in ("sleep", "hibernate", "restart", "shutdown")
+                resp = {"type": "power.result", "id": msg.get("id"),   # echo the request id
+                        "ts": int(time.time() * 1000),
+                        "payload": {"ok": ok, "action": action} if ok
+                                   else {"ok": False, "action": action, "error": "Unknown power action"}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT power.result action={action} (not executed - test double)", flush=True)
+
+            elif msg["type"] in ("display.brightness.get", "display.brightness.set"):
+                global brightness_level
+                if msg["type"] == "display.brightness.set":
+                    brightness_level = max(0, min(100, int(msg.get("payload", {}).get("level", brightness_level))))
+                resp = {"type": "display.brightness.state", "id": msg.get("id"),
+                        "ts": int(time.time() * 1000),
+                        "payload": {"ok": True, "level": brightness_level}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT display.brightness.state level={brightness_level}", flush=True)
 
             elif msg["type"] == "meeting.open":
                 url = msg.get("payload", {}).get("url", "")
@@ -271,44 +301,6 @@ def handle(conn):
                 f.write((json.dumps(resp) + "\n").encode("utf-8"))
                 f.flush()
                 print(f"MOCKPC SENT terminal.result for command={command!r}", flush=True)
-
-            elif msg["type"] == "brightness.get":
-                resp = {
-                    "type": "brightness.result",
-                    "id": str(uuid.uuid4()),
-                    "ts": int(time.time() * 1000),
-                    "payload": {"ok": True, "level": 42, "error": None},
-                }
-                f.write((json.dumps(resp) + "\n").encode("utf-8"))
-                f.flush()
-                print("MOCKPC SENT brightness.result (get)", flush=True)
-
-            elif msg["type"] == "brightness.set":
-                level = msg.get("payload", {}).get("level", 0)
-                resp = {
-                    "type": "brightness.result",
-                    "id": str(uuid.uuid4()),
-                    "ts": int(time.time() * 1000),
-                    "payload": {"ok": True, "level": level, "error": None},
-                }
-                f.write((json.dumps(resp) + "\n").encode("utf-8"))
-                f.flush()
-                print(f"MOCKPC SENT brightness.result (set {level})", flush=True)
-
-            elif msg["type"] in ("power.sleep", "power.hibernate", "power.restart", "power.shutdown", "power.cancel"):
-                resp = {
-                    "type": "power.result",
-                    "id": str(uuid.uuid4()),
-                    "ts": int(time.time() * 1000),
-                    # Real PowerPlugin.cs actually sleeps/restarts/shuts down the
-                    # machine after acking - obviously not reproducible against a
-                    # mock, so this only verifies the command reaches the PC and
-                    # the ack reaches back, same spirit as terminal.exec above.
-                    "payload": {"ok": True},
-                }
-                f.write((json.dumps(resp) + "\n").encode("utf-8"))
-                f.flush()
-                print(f"MOCKPC SENT power.result for {msg['type']}", flush=True)
 
             elif msg["type"] == "screenshot.request":
                 resp = {

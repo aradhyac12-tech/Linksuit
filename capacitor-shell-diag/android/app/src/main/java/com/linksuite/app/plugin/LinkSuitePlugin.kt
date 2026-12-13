@@ -22,6 +22,7 @@ import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import com.linksuite.app.transport.PairedPeer
 import com.linksuite.app.transport.PairingClient
+import com.linksuite.app.transport.SignalingClient
 import com.linksuite.app.transport.PairingResult
 import com.linksuite.app.transport.PairingStore
 import com.linksuite.app.transport.PeerClient
@@ -44,11 +45,10 @@ import java.util.UUID
  * `connect()` opens the actual pinned TLS session and starts handling
  * `clipboard.*` envelopes.
  *
- * V1 scope: the connection lives as long as this plugin/Activity does (it is
- * not yet wrapped in a foreground Service), so clipboard sync works while
- * LinkSuite Companion is open, matching "PC pairing + clipboard sync" as the
- * first slice. Backgrounding it persistently is the natural next step once
- * this is verified working.
+ * Pairing is permanent (certificate pin + a never-expiring auth token stored on
+ * pairing) and the connection reconnects automatically whenever it drops. It still
+ * lives only as long as this plugin/Activity process does - it is not wrapped in a
+ * foreground Service - so the link is up while LinkSuite Companion is running.
  */
 @CapacitorPlugin(
     name = "LinkSuite",
@@ -84,8 +84,6 @@ class LinkSuitePlugin : Plugin() {
     private var pendingMeetingCall: PluginCall? = null
     private var pendingStatsCall: PluginCall? = null
     private var pendingTerminalCall: PluginCall? = null
-    private var pendingBrightnessCall: PluginCall? = null
-    private var pendingPowerCall: PluginCall? = null
 
     // Webcam viewer and mic playback: ported from the native app's
     // WebcamActivity/MicActivity, which each open their own StreamClient on
@@ -113,19 +111,22 @@ class LinkSuitePlugin : Plugin() {
     // paths go through the exact same PairingClient handshake and
     // PairingStore write - scanning is only a different way of supplying
     // host/port/code, never a separate trust path.
-    private suspend fun performPair(host: String, port: Int, code: String): JSObject {
-        val result = PairingClient().pair(host, port, code)
+    private suspend fun performPair(host: String, port: Int, code: String, altHosts: List<String> = emptyList(), relayKey: String = ""): JSObject {
+        val result = PairingClient().pair(host, port, code, altHosts, relayKey)
         val ret = JSObject()
         when (result) {
             is PairingResult.Success -> {
                 PairingStore(context).savePeer(
                     PairedPeer(
                         deviceId = result.deviceId,
-                        host = host,
+                        host = result.host,
                         port = port,
-                        certFingerprint = result.certFingerprint
+                        certFingerprint = result.certFingerprint,
+                        authToken = result.authToken,
+                        altHosts = (listOf(host) + altHosts).filter { it != result.host }.distinct()
                     )
                 )
+                ret.put("host", result.host)
                 ret.put("status", "paired")
                 ret.put("deviceId", result.deviceId)
             }
@@ -213,17 +214,21 @@ class LinkSuitePlugin : Plugin() {
         val host: String
         val port: Int
         val code: String
+        val altHosts = mutableListOf<String>()
+        var relayKey = ""
         try {
             val json = JSONObject(raw)
             host = json.getString("host")
+            json.optJSONArray("hosts")?.let { arr -> for (i in 0 until arr.length()) altHosts.add(arr.getString(i)) }
             port = json.optInt("port", 52122)
             code = json.getString("code")
+            relayKey = json.optString("rk", "")
         } catch (e: Exception) {
             call.reject("Unrecognized QR code")
             return
         }
         scope.launch {
-            val pairRet = performPair(host, port, code)
+            val pairRet = performPair(host, port, code, altHosts, relayKey)
             if (pairRet.getString("status") != "paired") {
                 call.resolve(pairRet)
                 return@launch
@@ -232,10 +237,88 @@ class LinkSuitePlugin : Plugin() {
             val ret = JSObject()
             ret.put("status", "paired-and-connected")
             ret.put("deviceId", pairRet.getString("deviceId"))
-            ret.put("host", host)
+            ret.put("host", pairRet.getString("host") ?: host)
             ret.put("port", port)
             call.resolve(ret)
         }
+    }
+
+    // Proves the REMOTE path works: sends a signed "hello" through the signaling room (Supabase Realtime)
+    // and waits for the PC's signed "hello-ack". Independent of the LAN connection; changes nothing.
+    @PluginMethod
+    fun signalingTest(call: PluginCall) {
+        val peer = PairingStore(context).getPairedPeer()
+        if (peer == null || peer.authToken.isEmpty()) {
+            call.reject("Not paired yet")
+            return
+        }
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val ret = JSObject()
+            val client = SignalingClient(peer.authToken)
+            try {
+                val nonce = java.util.UUID.randomUUID().toString()
+                val ack = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                val joined = client.open { kind, data ->
+                    if (kind == "hello-ack" && data.optString("nonce") == nonce) ack.complete(true)
+                }
+                if (!joined) {
+                    ret.put("status", "no-signaling")
+                } else {
+                    val t0 = System.currentTimeMillis()
+                    client.send("hello", org.json.JSONObject().put("nonce", nonce))
+                    val ok = kotlinx.coroutines.withTimeoutOrNull(8_000) { ack.await() } ?: false
+                    ret.put("status", if (ok) "ok" else "no-reply")
+                    if (ok) ret.put("rttMs", System.currentTimeMillis() - t0)
+                }
+            } catch (e: Exception) {
+                ret.put("status", "error")
+                ret.put("reason", e.message ?: e.javaClass.simpleName)
+            } finally {
+                client.close()
+            }
+            call.resolve(ret)
+        }
+    }
+
+    @PluginMethod
+    fun runDiagnostic(call: PluginCall) {
+        val typed = call.getString("host", "") ?: ""
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val out = StringBuilder()
+            try {
+                val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+                val net = cm.activeNetwork
+                val caps = net?.let { cm.getNetworkCapabilities(it) }
+                val wifi = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+                out.appendLine(if (wifi) "OK: on Wi-Fi" else "WARN: not on Wi-Fi (local connection impossible)")
+                if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true) out.appendLine("WARN: VPN is on, turn it off")
+                val mine = net?.let { cm.getLinkProperties(it) }?.linkAddresses
+                    ?.mapNotNull { (it.address as? java.net.Inet4Address)?.hostAddress } ?: emptyList()
+                out.appendLine("Phone address: ${mine.joinToString()}")
+                val peer = PairingStore(context).getPairedPeer()
+                val hosts = (listOf(typed, peer?.host ?: "") + (peer?.altHosts ?: emptyList())).filter { it.isNotBlank() }.distinct()
+                if (hosts.isEmpty()) out.appendLine("INFO: not paired. Type the PC address under manual entry to test it.")
+                for (h in hosts) {
+                    if (mine.none { it.substringBeforeLast('.') == h.substringBeforeLast('.') }) out.appendLine("WARN: $h looks like a different subnet")
+                    for (port in listOf(peer?.port ?: 52122, 52123)) out.appendLine("$h:$port ${probe(h, port)}")
+                }
+                out.appendLine("Relay server: ${probe("ynkztwyucjkkgtjkzuix.supabase.co", 443)}")
+            } catch (e: Exception) {
+                out.appendLine("Diagnostic error: ${e.message ?: e.javaClass.simpleName}")
+            }
+            call.resolve(JSObject().put("report", out.toString()))
+        }
+    }
+
+    private fun probe(host: String, port: Int): String = try {
+        java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, port), 4000) }
+        "OK"
+    } catch (e: java.net.SocketTimeoutException) {
+        "FAIL: no answer (firewall, router isolation, or wrong address)"
+    } catch (e: java.net.ConnectException) {
+        "FAIL: could not connect (${e.message})"
+    } catch (e: Exception) {
+        "FAIL: ${e.javaClass.simpleName} ${e.message ?: ""}"
     }
 
     @PluginMethod
@@ -279,7 +362,14 @@ class LinkSuitePlugin : Plugin() {
     // paired successfully.
     private fun beginConnect(): Boolean {
         val peer = PairingStore(context).getPairedPeer() ?: return false
+        peerClient?.disconnect() // never leave two reconnect loops running
         val client = PeerClient(context)
+        client.onStateChanged = { st ->
+            val data = JSObject()
+            data.put("state", st.name.lowercase())
+            data.put("linkType", client.linkType)
+            notifyListeners("connectionState", data)
+        }
         client.onMessage("clipboard") { envelope ->
             if (envelope.getString("type") == "clipboard.push") {
                 val text = envelope.getJSONObject("payload").optString("text", "")
@@ -296,11 +386,107 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("meeting") { envelope -> handleMeetingEnvelope(envelope) }
         client.onMessage("stats") { envelope -> handleStatsEnvelope(envelope) }
         client.onMessage("terminal") { envelope -> handleTerminalEnvelope(envelope) }
-        client.onMessage("brightness") { envelope -> handleBrightnessEnvelope(envelope) }
         client.onMessage("power") { envelope -> handlePowerEnvelope(envelope) }
+        client.onMessage("display") { envelope -> handleDisplayEnvelope(envelope) }
         client.connect()
         peerClient = client
         return true
+    }
+
+    // The live connection, or null while the link is down / reconnecting. Calls made in that window
+    // are rejected immediately instead of being sent into the void and never answered.
+    private fun liveClient(): PeerClient? = peerClient?.takeIf { it.isConnected }
+
+    @PluginMethod
+    fun getConnectionState(call: PluginCall) {
+        val ret = JSObject()
+        ret.put("state", (peerClient?.state ?: PeerClient.State.STOPPED).name.lowercase())
+        call.resolve(ret)
+    }
+
+    // ---- PC power + display brightness ----
+    // Replies are matched to calls by envelope id (the PC echoes the request id), so a slider that
+    // fires several set-brightness calls quickly can't get answers crossed.
+
+    private val pendingPower = java.util.concurrent.ConcurrentHashMap<String, PluginCall>()
+    private val pendingBrightness = java.util.concurrent.ConcurrentHashMap<String, PluginCall>()
+
+    @PluginMethod
+    fun powerAction(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) {
+            call.reject("Not connected to the PC right now - it reconnects automatically.")
+            return
+        }
+        val action = call.getString("action")
+        if (action == null || action !in listOf("sleep", "hibernate", "restart", "shutdown")) {
+            call.reject("Unknown power action")
+            return
+        }
+        val id = UUID.randomUUID().toString()
+        pendingPower[id] = call // register before sending so a fast reply can't beat us
+        client.send("power.action", JSONObject().put("action", action), id)
+        scope.launch {
+            kotlinx.coroutines.delay(8_000)
+            pendingPower.remove(id)?.reject("The PC didn't confirm. Check that LinkSuite is running.")
+        }
+    }
+
+    private fun handlePowerEnvelope(envelope: JSONObject) {
+        if (envelope.getString("type") != "power.result") return
+        val call = pendingPower.remove(envelope.optString("id")) ?: return
+        val payload = envelope.getJSONObject("payload")
+        val ret = JSObject()
+        ret.put("ok", payload.optBoolean("ok", false))
+        ret.put("action", payload.optString("action"))
+        if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error", "unknown error"))
+        call.resolve(ret)
+    }
+
+    @PluginMethod
+    fun getBrightness(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) {
+            call.reject("Not connected to the PC right now - it reconnects automatically.")
+            return
+        }
+        sendBrightnessRequest(client, "display.brightness.get", JSONObject(), call)
+    }
+
+    @PluginMethod
+    fun setBrightness(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) {
+            call.reject("Not connected to the PC right now - it reconnects automatically.")
+            return
+        }
+        val level = call.getInt("level")
+        if (level == null || level < 0 || level > 100) {
+            call.reject("level must be 0-100")
+            return
+        }
+        sendBrightnessRequest(client, "display.brightness.set", JSONObject().put("level", level), call)
+    }
+
+    private fun sendBrightnessRequest(client: PeerClient, type: String, payload: JSONObject, call: PluginCall) {
+        val id = UUID.randomUUID().toString()
+        pendingBrightness[id] = call
+        client.send(type, payload, id)
+        scope.launch {
+            kotlinx.coroutines.delay(8_000)
+            pendingBrightness.remove(id)?.reject("The PC didn't answer the brightness request.")
+        }
+    }
+
+    private fun handleDisplayEnvelope(envelope: JSONObject) {
+        if (envelope.getString("type") != "display.brightness.state") return
+        val call = pendingBrightness.remove(envelope.optString("id")) ?: return
+        val payload = envelope.getJSONObject("payload")
+        val ret = JSObject()
+        ret.put("ok", payload.optBoolean("ok", false))
+        ret.put("level", payload.optInt("level", 0))
+        if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error", "unknown error"))
+        call.resolve(ret)
     }
 
     @PluginMethod
@@ -312,8 +498,6 @@ class LinkSuitePlugin : Plugin() {
         pendingMeetingCall = null
         pendingStatsCall = null
         pendingTerminalCall = null
-        pendingBrightnessCall = null
-        pendingPowerCall = null
         peerClient?.disconnect()
         peerClient = null
         call.resolve()
@@ -321,7 +505,7 @@ class LinkSuitePlugin : Plugin() {
 
     @PluginMethod
     fun pushClipboard(call: PluginCall) {
-        val client = peerClient
+        val client = liveClient()
         if (client == null) {
             call.reject("Not connected")
             return
@@ -418,7 +602,7 @@ class LinkSuitePlugin : Plugin() {
     // path (debugSendTestFile): sends file.offer, then on file.ack chunks the
     // bytes out via sendFileChunks -- the actual wire behavior under test.
     private fun offerAndSendFile(call: PluginCall, name: String, bytes: ByteArray) {
-        val client = peerClient
+        val client = liveClient()
         if (client == null) {
             call.reject("Not connected")
             return
@@ -520,7 +704,7 @@ class LinkSuitePlugin : Plugin() {
 
     @PluginMethod
     fun requestScreenshot(call: PluginCall) {
-        val client = peerClient
+        val client = liveClient()
         if (client == null) {
             call.reject("Not connected")
             return
@@ -578,13 +762,13 @@ class LinkSuitePlugin : Plugin() {
 
     @PluginMethod
     fun requestWebcamStream(call: PluginCall) {
-        val client = peerClient
+        val client = liveClient()
         if (client == null) {
             call.reject("Not connected")
             return
         }
         stopWebcamInternal() // only one webcam stream at a time, matching the native UX
-        client.send("webcam.start", JSONObject())
+        client.send("webcam.start", JSONObject().put("inline", true))
         call.resolve()
     }
 
@@ -602,6 +786,11 @@ class LinkSuitePlugin : Plugin() {
 
     private fun handleWebcamEnvelope(peer: PairedPeer, envelope: JSONObject) {
         when (envelope.getString("type")) {
+            "webcam.frame" -> {
+                val frame = JSObject()
+                frame.put("data", envelope.getJSONObject("payload").getString("data"))
+                notifyListeners("webcamFrame", frame)
+            }
             "webcam.stream.info" -> {
                 val payload = envelope.getJSONObject("payload")
                 val port = payload.getInt("port")
@@ -629,13 +818,13 @@ class LinkSuitePlugin : Plugin() {
 
     @PluginMethod
     fun requestMicStream(call: PluginCall) {
-        val client = peerClient
+        val client = liveClient()
         if (client == null) {
             call.reject("Not connected")
             return
         }
         stopMicInternal() // only one mic stream at a time, matching the native UX
-        client.send("audio.mic.start", JSONObject())
+        client.send("audio.mic.start", JSONObject().put("inline", true))
         call.resolve()
     }
 
@@ -646,7 +835,36 @@ class LinkSuitePlugin : Plugin() {
         call.resolve()
     }
 
+    @Volatile private var micEarpiece = false
+
+    @PluginMethod
+    fun setMicOutput(call: PluginCall) {
+        micEarpiece = call.getString("output") == "earpiece"
+        if (pcmPlayer != null) {
+            routeAudio()
+            pcmPlayer?.setEarpiece(micEarpiece)
+        }
+        call.resolve()
+    }
+
+    // The earpiece needs the phone's "communication" audio mode; speaker playback uses the normal mode.
+    @Suppress("DEPRECATION")
+    private fun routeAudio() {
+        val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+        am.mode = if (micEarpiece) android.media.AudioManager.MODE_IN_COMMUNICATION else android.media.AudioManager.MODE_NORMAL
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val ear = am.availableCommunicationDevices.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+            if (micEarpiece && ear != null) am.setCommunicationDevice(ear) else am.clearCommunicationDevice()
+        } else {
+            am.isSpeakerphoneOn = false
+        }
+    }
+
     private fun stopMicInternal() {
+        (context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager).let {
+            it.mode = android.media.AudioManager.MODE_NORMAL
+            if (android.os.Build.VERSION.SDK_INT >= 31) it.clearCommunicationDevice()
+        }
         micStreamClient?.stop()
         micStreamClient = null
         pcmPlayer?.stop()
@@ -656,8 +874,24 @@ class LinkSuitePlugin : Plugin() {
     }
 
     private fun handleAudioEnvelope(peer: PairedPeer, envelope: JSONObject) {
+        if (envelope.getString("type") == "audio.mic.error") {
+            val error = JSObject()
+            error.put("message", envelope.getJSONObject("payload").optString("message"))
+            notifyListeners("micError", error)
+            return
+        }
+        if (envelope.getString("type") == "audio.mic.frame") {
+            val pcm = android.util.Base64.decode(envelope.getJSONObject("payload").getString("data"), android.util.Base64.DEFAULT)
+            pcmPlayer?.feed(pcm)
+            notifyMicFrameReceived(pcm.size)
+            return
+        }
         if (envelope.getString("type") != "audio.mic.stream.info") return
         val payload = envelope.getJSONObject("payload")
+        if (payload.optBoolean("inline")) {
+            pcmPlayer = PcmAudioPlayer(payload.getInt("sampleRate"), payload.getInt("channels"), micEarpiece).also { routeAudio(); it.start() }
+            return
+        }
         val port = payload.getInt("port")
         val token = payload.getString("token")
         val sampleRate = payload.getInt("sampleRate")
@@ -678,7 +912,7 @@ class LinkSuitePlugin : Plugin() {
                 }
             }.also { it.start() }
         } else {
-            val player = PcmAudioPlayer(sampleRate, channels).also { it.start() }
+            val player = PcmAudioPlayer(sampleRate, channels, micEarpiece).also { routeAudio(); it.start() }
             pcmPlayer = player
             micStreamClient = StreamClient(peer.host, port, token, peer.certFingerprint) { type, data ->
                 if (type == StreamFrameType.MIC_PCM) {
@@ -709,7 +943,7 @@ class LinkSuitePlugin : Plugin() {
 
     @PluginMethod
     fun startCallStateReporting(call: PluginCall) {
-        val client = peerClient
+        val client = liveClient()
         if (client == null) {
             call.reject("Not connected")
             return
@@ -723,7 +957,7 @@ class LinkSuitePlugin : Plugin() {
 
     @PermissionCallback
     private fun onPhoneStatePermissionResult(call: PluginCall) {
-        val client = peerClient
+        val client = liveClient()
         if (client == null) {
             call.reject("Not connected")
             return
@@ -758,7 +992,7 @@ class LinkSuitePlugin : Plugin() {
 
     @PluginMethod
     fun openMeetingLink(call: PluginCall) {
-        val client = peerClient
+        val client = liveClient()
         if (client == null) {
             call.reject("Not connected")
             return
@@ -793,86 +1027,13 @@ class LinkSuitePlugin : Plugin() {
 
     @PluginMethod
     fun requestStats(call: PluginCall) {
-        val client = peerClient
+        val client = liveClient()
         if (client == null) {
             call.reject("Not connected")
             return
         }
         pendingStatsCall = call
         client.send("stats.request", JSONObject())
-    }
-
-    // Brightness: the PC side only controls a WMI-visible display (the
-    // built-in panel on a laptop, typically) - a desktop with only external
-    // monitors has nothing WMI can reach, so `ok:false` with an explanatory
-    // `error` is an expected, non-exceptional outcome here, not a bug.
-    @PluginMethod
-    fun getBrightness(call: PluginCall) {
-        val client = peerClient
-        if (client == null) {
-            call.reject("Not connected")
-            return
-        }
-        pendingBrightnessCall = call
-        client.send("brightness.get", JSONObject())
-    }
-
-    @PluginMethod
-    fun setBrightness(call: PluginCall) {
-        val client = peerClient
-        if (client == null) {
-            call.reject("Not connected")
-            return
-        }
-        val level = call.getInt("level")
-        if (level == null) {
-            call.reject("level (0-100) is required")
-            return
-        }
-        pendingBrightnessCall = call
-        client.send("brightness.set", JSONObject().put("level", level.coerceIn(0, 100)))
-    }
-
-    private fun handleBrightnessEnvelope(envelope: JSONObject) {
-        if (envelope.getString("type") != "brightness.result") return
-        val call = pendingBrightnessCall ?: return
-        pendingBrightnessCall = null
-        val payload = envelope.getJSONObject("payload")
-        val ret = JSObject()
-        ret.put("ok", payload.optBoolean("ok", false))
-        ret.put("level", payload.optInt("level", 0))
-        if (!payload.isNull("error")) ret.put("error", payload.optString("error"))
-        call.resolve(ret)
-    }
-
-    // Power: sleep/hibernate/restart/shutdown. The PC acks BEFORE acting on
-    // restart/shutdown (it has to - the process and its TCP connection are
-    // about to go away), so a resolved call here means "the PC accepted the
-    // command", not "the PC has finished doing it".
-    private fun sendPowerCommand(call: PluginCall, type: String) {
-        val client = peerClient
-        if (client == null) {
-            call.reject("Not connected")
-            return
-        }
-        pendingPowerCall = call
-        client.send(type, JSONObject())
-    }
-
-    @PluginMethod fun sleepPc(call: PluginCall) = sendPowerCommand(call, "power.sleep")
-    @PluginMethod fun hibernatePc(call: PluginCall) = sendPowerCommand(call, "power.hibernate")
-    @PluginMethod fun restartPc(call: PluginCall) = sendPowerCommand(call, "power.restart")
-    @PluginMethod fun shutdownPc(call: PluginCall) = sendPowerCommand(call, "power.shutdown")
-    @PluginMethod fun cancelPcShutdown(call: PluginCall) = sendPowerCommand(call, "power.cancel")
-
-    private fun handlePowerEnvelope(envelope: JSONObject) {
-        if (envelope.getString("type") != "power.result") return
-        val call = pendingPowerCall ?: return
-        pendingPowerCall = null
-        val payload = envelope.getJSONObject("payload")
-        val ret = JSObject()
-        ret.put("ok", payload.optBoolean("ok", false))
-        call.resolve(ret)
     }
 
     private fun handleStatsEnvelope(envelope: JSONObject) {
@@ -883,6 +1044,7 @@ class LinkSuitePlugin : Plugin() {
         val ret = JSObject()
         ret.put("cpuPercent", payload.optDouble("cpuPercent", 0.0))
         ret.put("totalRamMb", payload.optLong("totalRamMb", 0))
+        ret.put("usedRamMb", payload.optLong("usedRamMb", 0))
         val processes = com.getcapacitor.JSArray()
         val topProcesses = payload.optJSONArray("topProcesses")
         if (topProcesses != null) {
@@ -908,7 +1070,7 @@ class LinkSuitePlugin : Plugin() {
 
     @PluginMethod
     fun runTerminalCommand(call: PluginCall) {
-        val client = peerClient
+        val client = liveClient()
         if (client == null) {
             call.reject("Not connected")
             return

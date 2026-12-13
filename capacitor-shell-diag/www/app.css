@@ -176,3 +176,30 @@ li { font-size: 0.88rem; }
   padding: 5px 0;
   border-bottom: 1px solid var(--border);
 }
+
+/* PC display & power */
+input[type="range"] {
+  width: 100%;
+  padding: 0;
+  margin: 8px 0 4px;
+}
+.power-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+.power-grid button { margin-top: 0; }
+
+/* tabs, log and graph */
+body { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+.off-tab { display: none !important; }
+nav { position: fixed; left: 0; right: 0; bottom: 0; display: flex; background: var(--surface); border-top: 1px solid var(--border); padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)); }
+nav button { flex: 1; margin: 0; padding: 10px 0; background: transparent; color: var(--text-muted); font-size: 0.78rem; }
+nav button.active { background: var(--accent); color: var(--accent-text); }
+.card h2 { margin-bottom: 8px; }
+#log { margin-top: 10px; max-height: 60vh; overflow-y: auto; }
+.log-line::before { content: attr(data-time) "  "; font-family: monospace; }
+canvas { display: block; width: 100%; height: 160px; margin: 10px 0 6px; }
+.cpu { color: #2563eb; } .ram { color: #1e8e5a; }
+select { display: block; width: 100%; margin-top: 5px; padding: 9px; border-radius: 8px; }

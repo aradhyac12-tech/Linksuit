@@ -1,38 +1,60 @@
-using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace LinkSuite.Service.Core;
 
-/// <summary>Newline-delimited JSON message envelope — see docs/PROTOCOL.md.</summary>
-public record Envelope(string Type, string Id, long Ts, object? Payload);
-
-public static class WireJson
+/// <summary>One newline-delimited JSON message: {"type","id","ts","payload"}.</summary>
+internal sealed class Envelope
 {
-    // docs/PROTOCOL.md (and every client - Android's PairingClient/PeerClient,
-    // the CI mock PC service) specifies lowercase keys: {"type","id","ts",
-    // "payload"}. Envelope's C# properties are PascalCase by normal .NET
-    // convention, and every JsonSerializer.Serialize/Deserialize<Envelope>
-    // call on the real PC service was using the default naming policy,
-    // which keeps PascalCase as-is - so the real service was actually
-    // sending {"Type":...,"Id":...} over the wire the whole time, which
-    // every client's `getString("type")` (lowercase) could never find. CI
-    // never caught this because it talks to a hand-written Python mock
-    // that (correctly) always used lowercase keys, never the real C#
-    // serializer - so this has likely been silently breaking every real
-    // pairing attempt against the real PC service from the start.
-    public static readonly JsonSerializerOptions Options = new()
+    public string Type { get; init; } = "";
+    public string Id { get; init; } = "";
+    public long Ts { get; init; }
+    public JsonObject Payload { get; init; } = new();
+
+    public static Envelope? TryParse(string line)
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
+        try
+        {
+            if (JsonNode.Parse(line) is not JsonObject o) return null;
+            var type = o.GetString("type");
+            if (string.IsNullOrEmpty(type)) return null;
+            return new Envelope
+            {
+                Type = type,
+                Id = o.GetString("id") ?? "",
+                Ts = o.GetLong("ts") ?? 0,
+                Payload = o["payload"] as JsonObject ?? new JsonObject()
+            };
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    public static string BuildLine(string type, JsonObject? payload, string? id = null)
+    {
+        var o = new JsonObject
+        {
+            ["type"] = type,
+            ["id"] = id ?? Guid.NewGuid().ToString(),
+            ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            ["payload"] = payload ?? new JsonObject()
+        };
+        return o.ToJsonString();
+    }
 }
 
-public interface IPlugin
+internal static class JsonExt
 {
-    string Type { get; } // e.g. "clipboard", "media", "file", "app", "stats", "webcam", "mic"
-    Task HandleAsync(Envelope envelope, IPeerConnection connection, CancellationToken ct);
-}
+    public static string? GetString(this JsonObject o, string key) =>
+        o.TryGetPropertyValue(key, out var n) && n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
-public interface IPeerConnection
-{
-    string DeviceId { get; }
-    Task SendAsync(Envelope envelope, CancellationToken ct);
+    public static long? GetLong(this JsonObject o, string key) =>
+        o.TryGetPropertyValue(key, out var n) && n is JsonValue v && v.TryGetValue<long>(out var l) ? l : null;
+
+    public static int? GetInt(this JsonObject o, string key) =>
+        o.TryGetPropertyValue(key, out var n) && n is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;
+
+    public static bool? GetBool(this JsonObject o, string key) =>
+        o.TryGetPropertyValue(key, out var n) && n is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
 }

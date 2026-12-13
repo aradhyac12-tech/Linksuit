@@ -27,14 +27,33 @@
 
   <section id="pairedPanel" class="card hidden">
     <h2>Connection</h2>
-    <p class="hint">Paired with <strong id="pairedDeviceId"></strong> at <span id="pairedHost"></span></p>
+    <p class="hint">Paired with <strong id="pairedDeviceId"></strong> at <span id="pairedHost"></span>. This pairing is permanent and reconnects automatically - it only ends if you forget it here or remove the phone on the PC.</p>
+    <p class="hint" id="connectionHint"></p>
     <div class="row">
-      <button id="connectBtn">Connect</button>
+      <button id="connectBtn" class="secondary">Reconnect now</button>
       <button id="forgetBtn" class="danger">Forget pairing</button>
     </div>
+    <div class="row">
+      <button id="remoteTestBtn" class="secondary">Test remote link</button>
+    </div>
+    <p class="hint" id="remoteTestHint"></p>
   </section>
 
   <div id="connectedPanel" class="hidden card-group">
+
+    <section class="card">
+      <h2>PC display &amp; power</h2>
+      <label for="brightnessSlider">Brightness: <strong id="brightnessValue">--</strong>%</label>
+      <input id="brightnessSlider" type="range" min="0" max="100" step="1" value="50" disabled />
+      <p class="hint" id="brightnessStatus"></p>
+      <div class="power-grid">
+        <button id="sleepBtn" class="secondary" data-power="sleep">Sleep</button>
+        <button id="hibernateBtn" class="secondary" data-power="hibernate">Hibernate</button>
+        <button id="restartBtn" class="danger" data-power="restart">Restart</button>
+        <button id="shutdownBtn" class="danger" data-power="shutdown">Shut down</button>
+      </div>
+      <p class="hint" id="powerStatus"></p>
+    </section>
 
     <section class="card">
       <h2>Clipboard sync</h2>
@@ -87,6 +106,12 @@
         <button id="micBtn">Listen</button>
         <button id="micStopBtn" class="secondary hidden">Stop</button>
       </div>
+      <label>Play through
+        <select id="micOutput">
+          <option value="speaker">Speaker</option>
+          <option value="earpiece">Earpiece</option>
+        </select>
+      </label>
       <p class="hint" id="micStatus"></p>
     </section>
 
@@ -108,31 +133,6 @@
     </section>
 
     <section class="card">
-      <h2>Brightness</h2>
-      <p class="hint">Controls the built-in display's brightness. Desktops with only external monitors usually can't be controlled this way.</p>
-      <div class="row">
-        <input id="brightnessSlider" type="range" min="0" max="100" value="50" />
-        <span id="brightnessValue">50%</span>
-      </div>
-      <p class="hint" id="brightnessStatus"></p>
-    </section>
-
-    <section class="card">
-      <h2>Power</h2>
-      <div class="row">
-        <button id="sleepBtn">Sleep</button>
-        <button id="hibernateBtn">Hibernate</button>
-      </div>
-      <div class="row">
-        <button id="restartBtn" class="danger">Restart</button>
-        <button id="shutdownBtn" class="danger">Shut down</button>
-      </div>
-      <p class="hint">Restart/shut down give the PC a 5-second grace period - tap below to cancel if sent by mistake.</p>
-      <button id="cancelShutdownBtn" class="secondary">Cancel pending restart/shutdown</button>
-      <p class="hint" id="powerStatus"></p>
-    </section>
-
-    <section class="card">
       <h2>PC system stats</h2>
       <div class="row">
         <button id="statsBtn">Start watching</button>
@@ -146,8 +146,15 @@
 
   </div>
 
+  <section class="card">
+    <h2>Connection diagnostic</h2>
+    <button id="diagBtn" class="secondary">Run diagnostic</button>
+    <pre id="diagOutput" class="hidden" style="white-space:pre-wrap;user-select:text"></pre>
+  </section>
+
   <div id="log"></div>
 
   <script src="app.js"></script>
+  <script src="ui.js"></script>
 </body>
 </html>

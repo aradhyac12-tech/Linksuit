@@ -1,0 +1,380 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using LinkSuite.Service.Core;
+using LinkSuite.Service.Platform;
+
+namespace LinkSuite.Service.Handlers;
+
+/// <summary>Dispatches messages from an authenticated phone. Message types match the Companion app.</summary>
+internal sealed class CommandRouter
+{
+    private const long MaxFileBytes = 2L * 1024 * 1024 * 1024;
+
+    public async Task HandleAsync(PeerConnection conn, Envelope env)
+    {
+        try
+        {
+            switch (env.Type)
+            {
+                case "clipboard.push":
+                    await OnClipboardPush(env);
+                    break;
+
+                case "file.offer":
+                    await OnFileOffer(conn, env);
+                    break;
+                case "file.chunk":
+                    OnFileChunk(conn, env);
+                    break;
+
+                case "stats.request":
+                    await conn.TrySendAsync("stats.snapshot", await SystemStats.SnapshotAsync());
+                    break;
+
+                case "screenshot.request":
+                    await OnScreenshot(conn);
+                    break;
+
+                case "terminal.exec":
+                    await OnTerminal(conn, env);
+                    break;
+
+                case "meeting.open":
+                    await OnMeetingOpen(conn, env);
+                    break;
+
+                case "call.state":
+                    Services.CallMute.OnCallState(env.Payload.GetString("state") ?? "idle");
+                    break;
+
+                case "power.action":
+                    await OnPower(conn, env);
+                    break;
+
+                case "display.brightness.get":
+                    await conn.TrySendAsync("display.brightness.state", (await Task.Run(BrightnessControl.Get)).ToJson(), env.Id);
+                    break;
+                case "display.brightness.set":
+                {
+                    var level = env.Payload.GetInt("level") ?? -1;
+                    var result = level < 0
+                        ? new BrightnessResult(false, 0, "No brightness level given.")
+                        : await Task.Run(() => BrightnessControl.Set(level));
+                    await conn.TrySendAsync("display.brightness.state", result.ToJson(), env.Id);
+                    break;
+                }
+
+                case "webcam.start":
+                    await OnWebcamStart(conn, env.Payload["inline"]?.GetValue<bool>() == true);
+                    break;
+                case "webcam.stop":
+                    StopWebcam();
+                    break;
+
+                case "audio.mic.start":
+                    await OnMicStart(conn, env.Payload["inline"]?.GetValue<bool>() == true);
+                    break;
+                case "audio.mic.stop":
+                    StopMic();
+                    break;
+
+                default:
+                    Log.Info($"Ignoring unknown message type '{env.Type}'");
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Handler for '{env.Type}' failed: {ex}");
+        }
+    }
+
+    public void OnDisconnected(PeerConnection conn)
+    {
+        StopWebcam(conn);
+        StopMic(conn);
+        Services.CallMute.Restore();
+    }
+
+    // ---------------------------------------------------------------- webcam
+
+    private readonly object _webcamLock = new();
+    private WebcamSession? _webcam;
+    private PeerConnection? _webcamOwner;
+
+    private async Task OnWebcamStart(PeerConnection conn, bool inline)
+    {
+        var streams = Services.Streams;
+        if (!inline && (streams == null || !streams.Running))
+        {
+            await conn.TrySendAsync("webcam.error", new JsonObject { ["message"] = $"The PC's stream port ({StreamServer.Port}) could not be opened, so the webcam can't be streamed." });
+            return;
+        }
+
+        StopWebcam(); // the camera is exclusive: a new request replaces any running stream
+        var (session, error) = await Task.Run(WebcamSession.TryOpen);
+        if (session == null)
+        {
+            await conn.TrySendAsync("webcam.error", new JsonObject { ["message"] = error });
+            return;
+        }
+
+        lock (_webcamLock)
+        {
+            _webcam = session;
+            _webcamOwner = conn;
+        }
+        Log.Info($"'{conn.Device.Name}' started the PC webcam");
+
+        if (inline)
+        {
+            // at most 8 frames a second, so slower links are not flooded
+            _ = session.RunAsync(new InlineStream(conn, "webcam.frame", 125, 1), conn.Cts.Token);
+            return;
+        }
+
+        var token = streams!.CreateOffer(
+            (stream, ct) => session.RunAsync(stream, ct),
+            () => session.Dispose()); // phone never connected to the stream port
+        await conn.TrySendAsync("webcam.stream.info", new JsonObject
+        {
+            ["port"] = StreamServer.Port,
+            ["token"] = token
+        });
+    }
+
+    private void StopWebcam(PeerConnection? onlyIfOwner = null)
+    {
+        WebcamSession? session;
+        lock (_webcamLock)
+        {
+            if (onlyIfOwner != null && !ReferenceEquals(_webcamOwner, onlyIfOwner)) return;
+            session = _webcam;
+            _webcam = null;
+            _webcamOwner = null;
+        }
+        session?.Dispose();
+    }
+
+    // ---------------------------------------------------------------- microphone
+
+    private readonly object _micLock = new();
+    private MicSession? _mic;
+    private PeerConnection? _micOwner;
+
+    private async Task OnMicStart(PeerConnection conn, bool inline)
+    {
+        var streams = Services.Streams;
+        if (!inline && (streams == null || !streams.Running))
+        {
+            await conn.TrySendAsync("audio.mic.error", new JsonObject { ["message"] = $"The PC's stream port ({StreamServer.Port}) could not be opened, so the microphone can't be streamed." });
+            return;
+        }
+
+        StopMic();
+        var (session, error) = await Task.Run(MicSession.TryOpen);
+        if (session == null)
+        {
+            await conn.TrySendAsync("audio.mic.error", new JsonObject { ["message"] = error });
+            return;
+        }
+
+        lock (_micLock)
+        {
+            _mic = session;
+            _micOwner = conn;
+        }
+        Log.Info($"'{conn.Device.Name}' started the PC microphone");
+
+        if (inline)
+        {
+            await conn.TrySendAsync("audio.mic.stream.info", new JsonObject
+            {
+                ["inline"] = true, ["sampleRate"] = session.SampleRate, ["channels"] = 1, ["codec"] = "pcm16"
+            });
+            // send about 200 ms of audio per message
+            _ = session.RunAsync(new InlineStream(conn, "audio.mic.frame", 0, session.SampleRate * 2 / 5), conn.Cts.Token);
+            return;
+        }
+
+        var token = streams!.CreateOffer(
+            (stream, ct) => session.RunAsync(stream, ct),
+            () => session.Dispose());
+        await conn.TrySendAsync("audio.mic.stream.info", new JsonObject
+        {
+            ["port"] = StreamServer.Port,
+            ["token"] = token,
+            ["sampleRate"] = session.SampleRate,
+            ["channels"] = 1,
+            ["codec"] = "pcm16"
+        });
+    }
+
+    private void StopMic(PeerConnection? onlyIfOwner = null)
+    {
+        MicSession? session;
+        lock (_micLock)
+        {
+            if (onlyIfOwner != null && !ReferenceEquals(_micOwner, onlyIfOwner)) return;
+            session = _mic;
+            _mic = null;
+            _micOwner = null;
+        }
+        session?.Dispose();
+    }
+
+    // ---------------------------------------------------------------- clipboard
+
+    private static async Task OnClipboardPush(Envelope env)
+    {
+        var text = env.Payload.GetString("text") ?? "";
+        if (text.Length == 0 || text.Length > 1_000_000) return;
+        await Services.Ui.SetClipboardTextAsync(text);
+    }
+
+    // ---------------------------------------------------------------- files (phone -> PC)
+
+    private static async Task OnFileOffer(PeerConnection conn, Envelope env)
+    {
+        var name = env.Payload.GetString("name") ?? "file";
+        var size = env.Payload.GetLong("size") ?? 0;
+        if (size < 0 || size > MaxFileBytes)
+        {
+            await conn.TrySendAsync("file.ack", new JsonObject { ["accepted"] = false, ["forSend"] = true }, env.Id);
+            return;
+        }
+
+        try
+        {
+            var transfer = IncomingTransfer.Create(name);
+            conn.Transfers[env.Id] = transfer;
+            await conn.TrySendAsync("file.ack", new JsonObject { ["accepted"] = true, ["forSend"] = true }, env.Id);
+            if (size == 0)
+            {
+                // Empty file: the phone sends no chunks, so finish it here.
+                transfer.Complete();
+                conn.Transfers.Remove(env.Id);
+                Services.Ui.Notify("File received", transfer.Name);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Could not accept file '{name}': {ex.Message}");
+            await conn.TrySendAsync("file.ack", new JsonObject { ["accepted"] = false, ["forSend"] = true }, env.Id);
+        }
+    }
+
+    private static void OnFileChunk(PeerConnection conn, Envelope env)
+    {
+        var id = env.Payload.GetString("transferId");
+        if (id == null || !conn.Transfers.TryGetValue(id, out var transfer)) return;
+
+        try
+        {
+            var data = Convert.FromBase64String(env.Payload.GetString("data") ?? "");
+            if (transfer.Written + data.Length > MaxFileBytes) throw new IOException("File too large");
+            transfer.Write(data);
+
+            if (env.Payload.GetBool("final") == true)
+            {
+                transfer.Complete();
+                conn.Transfers.Remove(id);
+                Log.Info($"Received file '{transfer.Name}' ({transfer.Written} bytes)");
+                Services.Ui.Notify("File received", transfer.Name);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"File transfer {id} failed: {ex.Message}");
+            transfer.Abort();
+            conn.Transfers.Remove(id);
+        }
+    }
+
+    // ---------------------------------------------------------------- screenshot / terminal / meeting
+
+    private static async Task OnScreenshot(PeerConnection conn)
+    {
+        JsonObject result;
+        try
+        {
+            var (data, w, h) = await Task.Run(ScreenCapture.CapturePrimaryPng);
+            result = new JsonObject { ["ok"] = true, ["data"] = data, ["width"] = w, ["height"] = h };
+        }
+        catch (Exception ex)
+        {
+            result = new JsonObject { ["ok"] = false, ["error"] = ex.Message };
+        }
+        await conn.TrySendAsync("screenshot.result", result);
+    }
+
+    private static async Task OnTerminal(PeerConnection conn, Envelope env)
+    {
+        if (!Services.Settings.AllowTerminal)
+        {
+            await conn.TrySendAsync("terminal.result", new JsonObject
+            {
+                ["output"] = "The remote terminal is turned off on this PC (LinkSuite tray menu).",
+                ["exitCode"] = -1
+            });
+            return;
+        }
+
+        var command = env.Payload.GetString("command") ?? "";
+        Log.Warn($"Terminal command from '{conn.Device.Name}': {command}");
+        string output;
+        int exit;
+        try
+        {
+            (output, exit) = await TerminalRunner.RunAsync(command);
+        }
+        catch (Exception ex)
+        {
+            output = "Could not run the command: " + ex.Message;
+            exit = -1;
+        }
+        await conn.TrySendAsync("terminal.result", new JsonObject { ["output"] = output, ["exitCode"] = exit });
+    }
+
+    private static async Task OnMeetingOpen(PeerConnection conn, Envelope env)
+    {
+        var url = (env.Payload.GetString("url") ?? "").Trim();
+        JsonObject result;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            result = new JsonObject { ["ok"] = false, ["error"] = "Only http(s) links can be opened." };
+        }
+        else
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+                result = new JsonObject { ["ok"] = true, ["url"] = uri.AbsoluteUri };
+            }
+            catch (Exception ex)
+            {
+                result = new JsonObject { ["ok"] = false, ["error"] = ex.Message };
+            }
+        }
+        await conn.TrySendAsync("meeting.open.result", result);
+    }
+
+    // ---------------------------------------------------------------- power
+
+    private static async Task OnPower(PeerConnection conn, Envelope env)
+    {
+        var action = (env.Payload.GetString("action") ?? "").ToLowerInvariant();
+        var error = PowerControl.Validate(action);
+        if (error != null)
+        {
+            await conn.TrySendAsync("power.result", new JsonObject { ["ok"] = false, ["action"] = action, ["error"] = error }, env.Id);
+            return;
+        }
+
+        Log.Warn($"Power action '{action}' requested by '{conn.Device.Name}'");
+        // Acknowledge first: after sleep / hibernate / restart / shutdown this connection is gone.
+        await conn.TrySendAsync("power.result", new JsonObject { ["ok"] = true, ["action"] = action }, env.Id);
+        await Task.Delay(1500);
+        await PowerControl.ExecuteAsync(action);
+    }
+}

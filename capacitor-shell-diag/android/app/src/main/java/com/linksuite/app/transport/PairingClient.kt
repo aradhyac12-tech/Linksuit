@@ -12,7 +12,7 @@ import javax.net.ssl.*
 import java.security.cert.X509Certificate
 
 sealed class PairingResult {
-    data class Success(val deviceId: String, val certFingerprint: String) : PairingResult()
+    data class Success(val deviceId: String, val certFingerprint: String, val authToken: String, val host: String) : PairingResult()
     data class Rejected(val reason: String) : PairingResult()
     object Timeout : PairingResult()
 }
@@ -26,7 +26,20 @@ sealed class PairingResult {
  */
 class PairingClient {
 
-    suspend fun pair(host: String, port: Int, code: String): PairingResult = withContext(Dispatchers.IO) {
+    suspend fun pair(requestedHost: String, port: Int, code: String, altHosts: List<String> = emptyList(), relayKey: String = ""): PairingResult = withContext(Dispatchers.IO) {
+        // The QR lists every LAN address of the PC; use the first one this phone can actually reach.
+        val candidates = (listOf(requestedHost) + altHosts).filter { it.isNotBlank() }.distinct()
+        val host = HostProbe.firstReachable(candidates, port)
+        if (host == null) {
+            val msg = "Couldn't reach the PC at ${candidates.joinToString(", ")} (port $port). " +
+                "Check the phone is on the same Wi-Fi as the PC and that the Windows Firewall allows LinkSuite on Private networks."
+            // Typically the router isolates Wi-Fi clients: pair through Supabase instead (QR carries the relay secret).
+            if (relayKey.isBlank()) return@withContext PairingResult.Rejected(msg)
+            val viaRelay = RelayPairing.pair(relayKey, code, requestedHost)
+            return@withContext if (viaRelay is PairingResult.Rejected && viaRelay.reason.startsWith("Couldn't"))
+                PairingResult.Rejected("$msg Also couldn't reach the PC through the internet relay: ${viaRelay.reason}")
+            else viaRelay
+        }
         // Everything below can throw for reasons that have nothing to do
         // with pairing logic - the PC not listening yet, a wrong/stale
         // port, a dropped connection mid-handshake, a connect timeout. None
@@ -52,8 +65,15 @@ class PairingClient {
 
             val sslContext = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustManager), null) }
             val socket = sslContext.socketFactory.createSocket() as SSLSocket
-            socket.connect(java.net.InetSocketAddress(host, port), 10_000) // don't hang forever on an unreachable/wrong host
-            socket.soTimeout = 130_000 // slightly over the PC's 2-minute approval window
+            try {
+                socket.connect(java.net.InetSocketAddress(host, port), 10_000) // don't hang forever on an unreachable/wrong host
+            } catch (e: java.net.SocketTimeoutException) {
+                // Never reached the PC at all - that is NOT "approve it on the PC", so say what it really is.
+                return@withContext PairingResult.Rejected(
+                    "Couldn't reach $host:$port (no answer in 10 s). Check the phone is on the same Wi-Fi as the PC and that the Windows Firewall allows LinkSuite on Private networks."
+                )
+            }
+            socket.soTimeout = 150_000 // comfortably over the PC's 2-minute approval window
             socket.use {
                 val writer = PrintWriter(it.outputStream, true)
                 val reader = BufferedReader(InputStreamReader(it.inputStream))
@@ -65,16 +85,28 @@ class PairingClient {
                     .put("payload", JSONObject().put("code", code).put("deviceName", Build.MODEL ?: "Android device"))
                 writer.println(request.toString())
 
-                val responseLine = try { reader.readLine() } catch (e: Exception) { null }
-                    ?: return@withContext PairingResult.Timeout
+                val responseLine = try {
+                    reader.readLine()
+                } catch (e: java.net.SocketTimeoutException) {
+                    return@withContext PairingResult.Timeout
+                } catch (e: Exception) {
+                    null
+                } ?: return@withContext PairingResult.Rejected(
+                    "The PC closed the connection before answering. Make sure the QR code on the PC is current (it refreshes every 2 minutes), then scan again."
+                )
 
                 val response = JSONObject(responseLine)
 
                 return@withContext when (response.getString("type")) {
-                    "pair.accept" -> PairingResult.Success(
-                        deviceId = response.getJSONObject("payload").getString("deviceId"),
-                        certFingerprint = capturedFingerprint // what we pin going forward
-                    )
+                    "pair.accept" -> {
+                        val payload = response.getJSONObject("payload")
+                        PairingResult.Success(
+                            deviceId = payload.getString("deviceId"),
+                            certFingerprint = capturedFingerprint, // what we pin going forward
+                            authToken = payload.optString("authToken", ""), // permanent credential for every future connection
+                            host = host
+                        )
+                    }
                     "pair.reject" -> PairingResult.Rejected(
                         response.getJSONObject("payload").optString("reason", "Rejected")
                     )

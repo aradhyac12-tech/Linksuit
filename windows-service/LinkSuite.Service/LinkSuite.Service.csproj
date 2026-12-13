@@ -1,28 +1,24 @@
-<Project Sdk="Microsoft.NET.Sdk.Worker">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <RootNamespace>LinkSuite.Service</RootNamespace>
-    <UserSecretsId>dotnet-LinkSuite.Service</UserSecretsId>
     <OutputType>WinExe</OutputType>
-    <UseWindowsForms>true</UseWindowsForms> <!-- for tray icon (NotifyIcon) -->
-    <ApplicationManifest>app.manifest</ApplicationManifest> <!-- asInvoker — never requests elevation; see CAPABILITIES.md -->
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>LinkSuite.Service</AssemblyName>
+    <RootNamespace>LinkSuite.Service</RootNamespace>
+    <Version>2.0.0</Version>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.0" />
-    <PackageReference Include="System.Management" Version="8.0.0" /> <!-- CPU/process stats -->
-    <PackageReference Include="NAudio" Version="2.2.1" /> <!-- volume/device control + mic capture -->
-    <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
-    <PackageReference Include="OpenCvSharp4" Version="4.9.0.20240103" /> <!-- webcam capture -->
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+    <PackageReference Include="SIPSorcery" Version="8.0.7" />
+    <PackageReference Include="System.Management" Version="8.0.0" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="OpenCvSharp4" Version="4.9.0.20240103" />
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.9.0.20240103" />
-    <PackageReference Include="QRCoder" Version="1.6.0" /> <!-- pairing QR generation -->
-    <!-- Concentus (Opus) is NOT referenced by default — MicPlugin ships PCM.
-         Add `<PackageReference Include="Concentus" Version="2.2.2" />` only
-         once you've verified OpusMicEncoder.cs against it and set
-         MicPlugin.UseOpus = true. See that file's header. -->
   </ItemGroup>
 
 </Project>

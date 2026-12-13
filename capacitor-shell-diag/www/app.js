@@ -31,10 +31,48 @@ document.addEventListener("DOMContentLoaded", function () {
     return;
   }
 
+  var connectionHint = document.getElementById("connectionHint");
+  var brightnessSlider = document.getElementById("brightnessSlider");
+  var brightnessValue = document.getElementById("brightnessValue");
+  var brightnessStatus = document.getElementById("brightnessStatus");
+  var powerStatus = document.getElementById("powerStatus");
+
+  // Reflects the live link. The pairing itself is permanent; "reconnecting" just means the PC
+  // is asleep/off/unreachable right now and the app keeps retrying on its own.
+  var currentState = "stopped";
+  function applyConnectionState(state, linkType) {
+    currentState = state;
+    if (state === "connected") {
+      setBadge(linkType ? "Connected \u00b7 " + linkType : "Connected", "badge-paired");
+      connectionHint.textContent = "";
+      connectedPanel.classList.remove("hidden");
+      loadBrightness();
+    } else if (state === "revoked") {
+      setBadge("Pair again", "badge-unpaired");
+      connectionHint.textContent = "The PC no longer recognizes this phone (it was removed there, or LinkSuite's data was reset). Forget the pairing and scan the QR code again.";
+      connectedPanel.classList.add("hidden");
+    } else if (state === "connecting" || state === "reconnecting") {
+      setBadge("Reconnecting...", "badge-unpaired");
+      connectionHint.textContent = "Can't reach the PC right now (asleep, off or on another network). Retrying automatically.";
+      connectedPanel.classList.add("hidden");
+    }
+  }
+
+  LinkSuite.addListener("connectionState", function (data) {
+    logLine("Connection: " + data.state);
+    applyConnectionState(data.state, data.linkType);
+  });
+
+  function startConnection() {
+    LinkSuite.connect().catch(function (err) {
+      logLine("Connect failed: " + (err.message || err));
+    });
+  }
+
   function refreshPairedState() {
     LinkSuite.getPairedPeer().then(function (res) {
       if (res.paired) {
-        setBadge("Paired", "badge-paired");
+        if (currentState === "stopped") setBadge("Paired", "badge-paired");
         pairForm.classList.add("hidden");
         pairedPanel.classList.remove("hidden");
         pairedDeviceId.textContent = res.deviceId;
@@ -60,10 +98,11 @@ document.addEventListener("DOMContentLoaded", function () {
       if (res.status === "paired") {
         logLine("Paired. Device id: " + res.deviceId);
         refreshPairedState();
+        startConnection();
       } else if (res.status === "rejected") {
         logLine("Pairing rejected: " + res.reason);
       } else {
-        logLine("Pairing timed out - approve it on the PC within the time window.");
+        logLine("No answer from the PC. Scan the PC's current QR code again and click Allow in the LinkSuite window on the PC right away.");
       }
     }).catch(function (err) {
       logLine("Pairing failed: " + (err.message || err));
@@ -71,13 +110,8 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 
   document.getElementById("connectBtn").addEventListener("click", function () {
-    logLine("Connecting...");
-    LinkSuite.connect().then(function () {
-      logLine("Connected.");
-      connectedPanel.classList.remove("hidden");
-    }).catch(function (err) {
-      logLine("Connect failed: " + (err.message || err));
-    });
+    logLine("Reconnecting...");
+    startConnection();
   });
 
   // Scan the PC tray's QR code (host/port/code) instead of typing the PC's
@@ -90,19 +124,40 @@ document.addEventListener("DOMContentLoaded", function () {
       if (res.status === "paired-and-connected") {
         logLine("Paired with " + res.deviceId + " at " + res.host + ":" + res.port + " - connected.");
         refreshPairedState();
-        connectedPanel.classList.remove("hidden");
       } else if (res.status === "rejected") {
         logLine("Pairing rejected: " + res.reason);
       } else if (res.status === "timeout") {
-        logLine("Pairing timed out - approve it on the PC within the time window.");
+        logLine("No answer from the PC. Scan the PC's current QR code again and click Allow in the LinkSuite window on the PC right away.");
       }
     }).catch(function (err) {
       logLine("Scan failed: " + (err.message || err));
     });
   });
 
+  document.getElementById("remoteTestBtn").addEventListener("click", function () {
+    var hint = document.getElementById("remoteTestHint");
+    hint.textContent = "Testing the remote (internet) path to the PC...";
+    LinkSuite.signalingTest().then(function (res) {
+      if (res.status === "ok") hint.textContent = "Remote path works (" + res.rttMs + " ms). The PC answered through the signaling service.";
+      else if (res.status === "no-reply") hint.textContent = "Signaling service reachable, but the PC didn't answer. Is LinkSuite running on the PC with internet access?";
+      else if (res.status === "no-signaling") hint.textContent = "Couldn't reach the signaling service. Check this phone's internet connection.";
+      else hint.textContent = "Remote test failed: " + (res.reason || res.status);
+    }).catch(function (err) { hint.textContent = "Remote test failed: " + (err.message || err); });
+  });
+
+  document.getElementById("diagBtn").addEventListener("click", function () {
+    var box = document.getElementById("diagOutput");
+    box.classList.remove("hidden");
+    box.textContent = "Testing...";
+    LinkSuite.runDiagnostic({ host: document.getElementById("host").value.trim() })
+      .then(function (res) { box.textContent = res.report; })
+      .catch(function (err) { box.textContent = "Diagnostic failed: " + (err.message || err); });
+  });
+
   document.getElementById("forgetBtn").addEventListener("click", function () {
     LinkSuite.forget().then(function () {
+      currentState = "stopped";
+      connectionHint.textContent = "";
       connectedPanel.classList.add("hidden");
       logLine("Pairing forgotten.");
       refreshPairedState();
@@ -198,12 +253,20 @@ document.addEventListener("DOMContentLoaded", function () {
   });
   LinkSuite.addListener("webcamError", function (data) {
     logLine("Webcam error: " + data.message);
+    webcamResult.classList.add("hidden");
+    webcamBtn.classList.remove("hidden");
+    webcamStopBtn.classList.add("hidden");
   });
 
   // ---- Microphone ----
   var micStatus = document.getElementById("micStatus");
   var micBtn = document.getElementById("micBtn");
   var micStopBtn = document.getElementById("micStopBtn");
+  document.getElementById("micOutput").addEventListener("change", function (e) {
+    LinkSuite.setMicOutput({ output: e.target.value }).catch(function (err) {
+      logLine("Could not switch audio output: " + (err.message || err));
+    });
+  });
   micBtn.addEventListener("click", function () {
     LinkSuite.requestMicStream().then(function () {
       micStatus.textContent = "Connecting...";
@@ -221,6 +284,12 @@ document.addEventListener("DOMContentLoaded", function () {
       micStopBtn.classList.add("hidden");
       logLine("Stopped PC microphone stream.");
     });
+  });
+  LinkSuite.addListener("micError", function (data) {
+    micStatus.textContent = "";
+    micBtn.classList.remove("hidden");
+    micStopBtn.classList.add("hidden");
+    logLine("Mic error: " + data.message);
   });
   LinkSuite.addListener("micFrameReceived", function (data) {
     micStatus.textContent = "Listening (received " + data.bytes + "-byte frame)";
@@ -275,7 +344,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function pollStatsOnce() {
     LinkSuite.requestStats().then(function (res) {
       statsResult.classList.remove("hidden");
-      statsSummary.textContent = "CPU: " + res.cpuPercent.toFixed(1) + "% · RAM: " + res.totalRamMb + " MB";
+      window.addStats(res);
       statsProcesses.innerHTML = "";
       (res.topProcesses || []).forEach(function (p) {
         var li = document.createElement("li");
@@ -322,55 +391,74 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
-  var brightnessSlider = document.getElementById("brightnessSlider");
-  var brightnessValue = document.getElementById("brightnessValue");
-  var brightnessStatus = document.getElementById("brightnessStatus");
-  LinkSuite.getBrightness().then(function (res) {
-    if (res.ok) {
-      brightnessSlider.value = res.level;
-      brightnessValue.textContent = res.level + "%";
-    } else {
-      brightnessStatus.textContent = res.error || "Brightness isn't controllable on this PC.";
-    }
-  }).catch(function () { /* not connected yet - leave the slider at its default */ });
+  // ---- Brightness ----
+  function loadBrightness() {
+    LinkSuite.getBrightness().then(function (res) {
+      if (res.ok) {
+        brightnessSlider.value = res.level;
+        brightnessValue.textContent = res.level;
+        brightnessSlider.disabled = false;
+        brightnessStatus.textContent = "";
+      } else {
+        brightnessSlider.disabled = true;
+        brightnessValue.textContent = "--";
+        brightnessStatus.textContent = res.error || "Brightness can't be controlled on this PC.";
+      }
+    }).catch(function (err) {
+      brightnessSlider.disabled = true;
+      brightnessStatus.textContent = "Couldn't read brightness: " + (err.message || err);
+    });
+  }
+
   brightnessSlider.addEventListener("input", function () {
-    brightnessValue.textContent = brightnessSlider.value + "%";
+    brightnessValue.textContent = brightnessSlider.value;
   });
+  // "change" fires when the finger lifts, so the PC gets one command per adjustment, not a flood.
   brightnessSlider.addEventListener("change", function () {
     var level = parseInt(brightnessSlider.value, 10);
     LinkSuite.setBrightness({ level: level }).then(function (res) {
-      brightnessStatus.textContent = res.ok ? "" : (res.error || "Couldn't set brightness.");
+      if (res.ok) {
+        brightnessStatus.textContent = "";
+      } else {
+        brightnessStatus.textContent = res.error || "Couldn't change brightness.";
+        loadBrightness();
+      }
     }).catch(function (err) {
-      brightnessStatus.textContent = err.message || "Couldn't set brightness.";
+      brightnessStatus.textContent = "Couldn't change brightness: " + (err.message || err);
     });
   });
 
-  var powerStatus = document.getElementById("powerStatus");
-  function sendPower(methodName, confirmMessage, actionLabel) {
-    if (confirmMessage && !window.confirm(confirmMessage)) return;
-    powerStatus.textContent = "";
-    logLine(actionLabel + " the PC...");
-    LinkSuite[methodName]().then(function (res) {
-      powerStatus.textContent = res.ok ? actionLabel + " command sent." : "PC did not accept the command.";
-    }).catch(function (err) {
-      powerStatus.textContent = err.message || ("Couldn't " + actionLabel.toLowerCase() + " the PC.");
+  // ---- Power ----
+  var POWER_TEXT = {
+    sleep:     { ask: "Put the PC to sleep?",                    done: "PC is going to sleep. This phone reconnects when it wakes." },
+    hibernate: { ask: "Hibernate the PC?",                       done: "PC is hibernating. This phone reconnects when it is turned back on." },
+    restart:   { ask: "Restart the PC? Unsaved work may be lost.", done: "PC is restarting. This phone reconnects when it is back up." },
+    shutdown:  { ask: "Shut down the PC? Unsaved work may be lost.", done: "PC is shutting down." }
+  };
+  Array.prototype.forEach.call(document.querySelectorAll("[data-power]"), function (btn) {
+    btn.addEventListener("click", function () {
+      var action = btn.getAttribute("data-power");
+      if (!window.confirm(POWER_TEXT[action].ask)) return;
+      powerStatus.textContent = "Sending...";
+      LinkSuite.powerAction({ action: action }).then(function (res) {
+        if (res.ok) {
+          powerStatus.textContent = POWER_TEXT[action].done;
+          logLine(POWER_TEXT[action].done);
+        } else {
+          powerStatus.textContent = res.error || "The PC refused that action.";
+          logLine("Power action failed: " + powerStatus.textContent);
+        }
+      }).catch(function (err) {
+        powerStatus.textContent = "Failed: " + (err.message || err);
+      });
     });
-  }
-  document.getElementById("sleepBtn").addEventListener("click", function () {
-    sendPower("sleepPc", null, "Sleep");
-  });
-  document.getElementById("hibernateBtn").addEventListener("click", function () {
-    sendPower("hibernatePc", null, "Hibernate");
-  });
-  document.getElementById("restartBtn").addEventListener("click", function () {
-    sendPower("restartPc", "Restart the PC? It will reboot in about 5 seconds.", "Restart");
-  });
-  document.getElementById("shutdownBtn").addEventListener("click", function () {
-    sendPower("shutdownPc", "Shut down the PC? It will power off in about 5 seconds.", "Shut down");
-  });
-  document.getElementById("cancelShutdownBtn").addEventListener("click", function () {
-    sendPower("cancelPcShutdown", null, "Cancel pending restart/shutdown on");
   });
 
   refreshPairedState();
+
+  // Pairing is permanent: if this phone is already paired, connect straight away - no button press,
+  // and the connection re-establishes itself whenever it drops.
+  LinkSuite.getPairedPeer().then(function (res) {
+    if (res.paired) startConnection();
+  });
 });

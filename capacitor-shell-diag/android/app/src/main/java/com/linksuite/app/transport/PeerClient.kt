@@ -6,83 +6,245 @@ import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.PrintWriter
-import java.net.Socket
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
+import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
 import java.security.cert.X509Certificate
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
 
 /**
- * TLS client connecting to the paired PC. Certificate pinning is enforced
- * against the fingerprint captured during pairing (see PairingManager) —
- * this is NOT a "trust everything" TrustManager in the real build.
+ * Persistent TLS connection to the paired PC.
+ *
+ * Pairing is permanent: the PC's certificate fingerprint and a never-expiring auth token are stored
+ * at pairing time, and this client re-presents them on every connection. There is no session
+ * timeout. If the link drops for any reason (PC asleep or rebooting, Wi-Fi change, service restart)
+ * it reconnects on its own with backoff, forever, until [disconnect] is called or the PC says it no
+ * longer recognises this phone ("auth.reject").
+ *
+ * Certificate pinning is enforced against the fingerprint captured during pairing.
  */
 class PeerClient(private val context: Context) {
 
+    enum class State { CONNECTING, CONNECTED, RECONNECTING, REVOKED, STOPPED }
+
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private var socket: Socket? = null
-    private var writer: PrintWriter? = null
     private val pluginHandlers = mutableMapOf<String, (JSONObject) -> Unit>()
 
-    // Pairing itself is permanent (PairingStore has no expiry, and the PC
-    // honors pair.resume forever - see LinkServerHost.cs). This flag only
-    // controls whether a DROPPED CONNECTION (wifi blip, PC sleep/wake, app
-    // backgrounded) should keep trying to come back on its own; it has
-    // nothing to do with the pairing itself ever expiring. Only an explicit
-    // disconnect() (user action) turns it off.
-    @Volatile private var shouldStayConnected = false
+    @Volatile private var socket: SSLSocket? = null
+    @Volatile private var writer: PrintWriter? = null
+    @Volatile private var stopped = false
+
+    @Volatile var state: State = State.STOPPED
+        private set
+
+    /** Called (on a background thread) whenever [state] changes. */
+    var onStateChanged: ((State) -> Unit)? = null
+
+    /** How the current session reaches the PC; shown beside the status badge. */
+    @Volatile var linkType: String = ""
+        private set
+
+    val isConnected: Boolean get() = state == State.CONNECTED
 
     fun onMessage(typePrefix: String, handler: (JSONObject) -> Unit) {
         pluginHandlers[typePrefix] = handler
     }
 
+    private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    private var netCallback: android.net.ConnectivityManager.NetworkCallback? = null
+
     fun connect() {
-        shouldStayConnected = true
-        scope.launch { connectLoop() }
+        stopped = false
+        registerNetworkCallback()
+        scope.launch { runForever() }
     }
 
-    private suspend fun connectLoop() {
-        val peer = PairingStore(context).getPairedPeer() ?: return
-        var backoffMs = 2_000L
-        while (shouldStayConnected) {
-            try {
-                val pinnedTrustManager = buildPinnedTrustManager(peer.certFingerprint)
-                val sslContext = SSLContext.getInstance("TLS").apply {
-                    init(null, arrayOf(pinnedTrustManager), null)
-                }
-                val factory: SSLSocketFactory = sslContext.socketFactory
-                val s = factory.createSocket() as Socket
-                s.connect(java.net.InetSocketAddress(peer.host, peer.port), 10_000)
-                socket = s
-                writer = PrintWriter(s.getOutputStream(), true)
-                val reader = BufferedReader(InputStreamReader(s.getInputStream()))
-
-                backoffMs = 2_000L // a successful connect resets the backoff
-
-                // Pairing is permanent: this device was already approved once
-                // (pair.request, which needed the code + tray click) and
-                // never needs to be approved again. pair.resume just tells
-                // the PC "it's me again" using the deviceId it issued back
-                // then - no code, no approval, no expiry.
-                send("pair.resume", JSONObject().put("deviceId", peer.deviceId))
-
-                var line: String?
-                while (reader.readLine().also { line = it } != null) {
-                    val envelope = JSONObject(line!!)
-                    val prefix = envelope.getString("type").substringBefore(".")
-                    pluginHandlers[prefix]?.invoke(envelope)
-                }
-            } catch (e: Exception) {
-                // Connection dropped or never came up - fall through to the
-                // backoff-and-retry below, unless the user explicitly
-                // disconnected while we were trying.
+    private fun registerNetworkCallback() {
+        if (netCallback != null) return
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) { wake.trySend(Unit) }
             }
+            cm.registerDefaultNetworkCallback(cb)
+            netCallback = cb
+        } catch (_: Exception) { /* best effort: backoff still retries on its own */ }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = netCallback ?: return
+        netCallback = null
+        try {
+            (context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(cb)
+        } catch (_: Exception) {}
+    }
+
+    private fun setState(newState: State) {
+        if (state == newState) return
+        state = newState
+        try { onStateChanged?.invoke(newState) } catch (_: Exception) {}
+    }
+
+    private suspend fun runForever() {
+        var backoffMs = 1_000L
+        setState(State.CONNECTING)
+        while (!stopped && scope.isActive) {
+            val peer = PairingStore(context).getPairedPeer()
+            if (peer == null) { setState(State.STOPPED); return }
+
+            // Pick whichever of the PC's known LAN addresses answers right now (the PC's IP can change,
+            // and it advertises several). Remember the winner so the next start tries it first.
+            val known = listOf(peer.host) + peer.altHosts
+            val reachable = HostProbe.firstReachable(known, peer.port)
+            val usePeer = if (reachable != null && reachable != peer.host) {
+                peer.copy(host = reachable, altHosts = known.filter { it != reachable }.distinct())
+                    .also { PairingStore(context).savePeer(it) }
+            } else peer
+
+            val outcome = try {
+                if (reachable != null || peer.authToken.isEmpty()) runOneConnection(usePeer)
+                else runRemoteConnection(peer, known)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The pinned certificate no longer matches (PC's LinkSuite data was reset): retrying
+                // can never succeed, so surface it as "pair again" instead of looping forever.
+                val pinFailed = e is javax.net.ssl.SSLHandshakeException &&
+                    generateSequence<Throwable>(e) { it.cause }.any { it is SecurityException }
+                if (pinFailed) Outcome.REVOKED else Outcome.DROPPED_BEFORE_AUTH
+            }
+
+            if (outcome == Outcome.REVOKED) { setState(State.REVOKED); return }
+            if (stopped) break
+
+            // A connection that authenticated and then dropped starts the backoff over;
+            // one that never got going backs off further (max 30 s).
+            backoffMs = if (outcome == Outcome.DROPPED_AFTER_AUTH) 1_000L else minOf(backoffMs * 2, 30_000L)
+            setState(State.RECONNECTING)
+            // Sleep out the backoff, but wake immediately when the phone's network changes
+            // (e.g. joins the home Wi-Fi) so reconnecting doesn't wait up to 30 s.
+            if (wake.tryReceive().isSuccess) backoffMs = 1_000L
+            withTimeoutOrNull(backoffMs) { wake.receive(); backoffMs = 1_000L }
+        }
+        setState(State.STOPPED)
+    }
+
+    private enum class Outcome { DROPPED_BEFORE_AUTH, DROPPED_AFTER_AUTH, REVOKED }
+
+    @Volatile private var remoteClose: (() -> Unit)? = null
+
+    /**
+     * No LAN address answered, so try the remote path: a WebRTC data channel set up through the signed
+     * signaling room. While connected this way we keep checking for the PC on the LAN and, as soon as it
+     * answers, drop the remote link so the loop reconnects over the (faster, direct) LAN.
+     */
+    private suspend fun runRemoteConnection(peer: PairedPeer, knownHosts: List<String>): Outcome = coroutineScope {
+        // 1) direct/TURN WebRTC data channel; 2) if that cannot be established, tunnel through the Supabase room
+        val link = RtcLink(context, peer.authToken, PairingStore(context).getIceServers())
+        val viaRtc = link.connect(20_000)
+        // With a TURN server configured, WebRTC may be relayed, so only claim P2P without one.
+        linkType = if (viaRtc == null) "Cloud relay"
+            else if (PairingStore(context).getIceServers().contains("turn:")) "WebRTC"
+            else "P2P (WebRTC)"
+        val streams = viaRtc
+            ?: RelayLink(peer.authToken).connect()
+            ?: return@coroutineScope Outcome.DROPPED_BEFORE_AUTH
+        remoteClose = streams.close
+        val watcher = launch {
+            while (isActive) {
+                delay(20_000)
+                if (HostProbe.firstReachable(knownHosts, peer.port) != null) { streams.close(); break }
+            }
+        }
+        try {
+            runSession(
+                peer,
+                BufferedReader(InputStreamReader(streams.input)),
+                PrintWriter(streams.output, true)
+            ) { streams.close() }
+        } finally {
+            watcher.cancel()
+            remoteClose = null
+        }
+    }
+
+    private suspend fun runOneConnection(peer: PairedPeer): Outcome = coroutineScope {
+        val sslContext = SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf(buildPinnedTrustManager(peer.certFingerprint)), null)
+        }
+        val s = sslContext.socketFactory.createSocket() as SSLSocket
+        s.keepAlive = true
+        s.tcpNoDelay = true
+        s.connect(InetSocketAddress(peer.host, peer.port), 10_000)
+        s.soTimeout = 45_000 // the PC answers our 15 s pings; 45 s of silence means the link is dead
+        socket = s
+        linkType = "LAN (direct)"
+
+        return@coroutineScope runSession(
+            peer,
+            BufferedReader(InputStreamReader(s.inputStream)),
+            PrintWriter(s.outputStream, true)
+        ) {
+            runCatching { s.close() }
             socket = null
+        }
+    }
+
+    /**
+     * The protocol loop, identical for the LAN TLS socket and the remote WebRTC data channel:
+     * auth.hello, keepalive pings, dispatch to the plugin handlers.
+     */
+    private suspend fun runSession(
+        peer: PairedPeer,
+        reader: BufferedReader,
+        w: PrintWriter,
+        onClose: () -> Unit
+    ): Outcome = coroutineScope {
+        var authenticated = false
+        var pinger: Job? = null
+        try {
+            w.println(JSONObject()
+                .put("type", "auth.hello")
+                .put("id", java.util.UUID.randomUUID().toString())
+                .put("ts", System.currentTimeMillis())
+                .put("payload", JSONObject().put("token", peer.authToken))
+                .toString())
+
+            while (!stopped) {
+                val line = try { reader.readLine() } catch (e: SocketTimeoutException) { null } ?: break
+                val envelope = JSONObject(line)
+                val type = envelope.getString("type")
+
+                when (type) {
+                    "auth.ok" -> {
+                        authenticated = true
+                        envelope.optJSONObject("payload")?.optJSONArray("iceServers")?.let {
+                            if (it.length() > 0) PairingStore(context).saveIceServers(it.toString())
+                        }
+                        writer = w
+                        setState(State.CONNECTED)
+                        pinger = launch {
+                            while (isActive) {
+                                delay(15_000)
+                                w.println(JSONObject()
+                                    .put("type", "ping")
+                                    .put("id", java.util.UUID.randomUUID().toString())
+                                    .put("ts", System.currentTimeMillis())
+                                    .put("payload", JSONObject()).toString())
+                            }
+                        }
+                    }
+                    "auth.reject" -> return@coroutineScope Outcome.REVOKED
+                    "pong" -> { /* keepalive reply; resets the read timeout by arriving */ }
+                    else -> pluginHandlers[type.substringBefore(".")]?.invoke(envelope)
+                }
+            }
+            if (authenticated) Outcome.DROPPED_AFTER_AUTH else Outcome.DROPPED_BEFORE_AUTH
+        } finally {
+            pinger?.cancel()
             writer = null
-            if (!shouldStayConnected) break
-            delay(backoffMs)
-            backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
+            onClose()
         }
     }
 
@@ -98,9 +260,12 @@ class PeerClient(private val context: Context) {
     }
 
     fun disconnect() {
-        shouldStayConnected = false
+        stopped = true
+        unregisterNetworkCallback()
         scope.cancel()
-        socket?.close()
+        runCatching { socket?.close() }
+        runCatching { remoteClose?.invoke() }
+        state = State.STOPPED
     }
 
     private fun buildPinnedTrustManager(expectedFingerprint: String): X509TrustManager =

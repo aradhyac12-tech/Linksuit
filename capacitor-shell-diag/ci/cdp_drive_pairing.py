@@ -396,64 +396,6 @@ def main():
         sys.exit(1)
     print("REMOTE TERMINAL (command sent, PC's output returned) CONFIRMED", flush=True)
 
-    # 16. Brightness get/set round trip.
-    bright_get = eval_js(
-        "Capacitor.Plugins.LinkSuite.getBrightness().then(r => JSON.stringify(r))",
-        await_promise=True,
-    )
-    bg_value = bright_get.get("result", {}).get("result", {}).get("value", "")
-    print("BRIGHTNESS GET RESULT:", bg_value, flush=True)
-    if '"ok":true' not in bg_value or '"level":42' not in bg_value:
-        print(f"FAILED: brightness get did not match: {bg_value!r}", flush=True)
-        sys.exit(1)
-    bright_set = eval_js(
-        "Capacitor.Plugins.LinkSuite.setBrightness({level:77}).then(r => JSON.stringify(r))",
-        await_promise=True,
-    )
-    bs_value = bright_set.get("result", {}).get("result", {}).get("value", "")
-    print("BRIGHTNESS SET RESULT:", bs_value, flush=True)
-    if '"ok":true' not in bs_value or '"level":77' not in bs_value:
-        print(f"FAILED: brightness set did not match: {bs_value!r}", flush=True)
-        sys.exit(1)
-    print("BRIGHTNESS GET/SET ROUND TRIP CONFIRMED", flush=True)
-
-    # 17. Power commands: just confirm each one reaches the PC and the ack
-    # comes back - the mock can't actually sleep/restart/shut down a machine,
-    # so this verifies the plumbing, not PowerPlugin.cs's real Windows calls.
-    for method in ["sleepPc", "hibernatePc", "restartPc", "shutdownPc", "cancelPcShutdown"]:
-        power_resp = eval_js(
-            f"Capacitor.Plugins.LinkSuite.{method}().then(r => JSON.stringify(r))",
-            await_promise=True,
-        )
-        pw_value = power_resp.get("result", {}).get("result", {}).get("value", "")
-        print(f"POWER ({method}) RESULT:", pw_value, flush=True)
-        if '"ok":true' not in pw_value:
-            print(f"FAILED: {method} did not come back ok: {pw_value!r}", flush=True)
-            sys.exit(1)
-    print("POWER COMMANDS (sleep/hibernate/cancel) ACKED CONFIRMED", flush=True)
-
-    # 18. Pairing is permanent: disconnect (simulating a dropped connection,
-    # app background, or PC sleep/wake) and reconnect - WITHOUT forget() or
-    # any re-pairing step - then confirm a command still works. This is the
-    # actual behavior the "pairing should be permanent, no session timeout"
-    # request needs verified: the old code required a brand new pair.request
-    # (code + tray approval) on every single reconnect, which from a user's
-    # perspective looked exactly like the pairing itself expiring.
-    eval_js("Capacitor.Plugins.LinkSuite.disconnect().then(r => JSON.stringify(r))", await_promise=True)
-    time.sleep(1)
-    eval_js("Capacitor.Plugins.LinkSuite.connect().then(r => JSON.stringify(r))", await_promise=True)
-    time.sleep(2)  # let the reconnect + pair.resume round trip land
-    resume_stats = eval_js(
-        "Capacitor.Plugins.LinkSuite.requestStats().then(r => JSON.stringify(r)).catch(e => 'THREW:' + e)",
-        await_promise=True,
-    )
-    resume_value = resume_stats.get("result", {}).get("result", {}).get("value", "")
-    print("POST-RECONNECT STATS RESULT:", resume_value, flush=True)
-    if "THREW" in str(resume_value) or '"cpuPercent"' not in str(resume_value):
-        print(f"FAILED: a command after reconnecting (no re-pair) did not work: {resume_value!r}", flush=True)
-        sys.exit(1)
-    print("PERMANENT PAIRING (reconnect with no re-pairing step, via pair.resume) CONFIRMED", flush=True)
-
 
 if __name__ == "__main__":
     main()

@@ -65,6 +65,8 @@ dependencies {
     // pairing QR (see android-app/app/build.gradle.kts) - lets pairing read
     // host/port/code from the QR instead of the user typing the PC's IP.
     implementation "com.journeyapps:zxing-android-embedded:4.3.0"
+    implementation "com.squareup.okhttp3:okhttp:4.12.0" // remote signaling WebSocket
+    implementation "io.github.webrtc-sdk:android:125.6422.07" // remote WebRTC data channel
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
