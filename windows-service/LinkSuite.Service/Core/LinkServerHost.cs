@@ -52,8 +52,10 @@ public class LinkServerHost(
             using var writer = new StreamWriter(ssl, Encoding.UTF8) { AutoFlush = true };
 
             var connection = new TcpPeerConnection(writer);
-            var isPinned = false; // becomes true only after a successful pair.request on THIS connection,
-                                   // or (in the full build) after the client's TLS cert matches a pinned fingerprint
+            var isPinned = false; // becomes true after a successful pair.request (first-ever pairing,
+                                   // needs the code + tray approval) OR pair.resume (an already-paired
+                                   // device reconnecting - pairing is permanent, so this needs no code,
+                                   // no approval and no expiry; see PairingStore, which has none either)
 
             string? line;
             while ((line = await reader.ReadLineAsync(ct)) != null)
@@ -64,6 +66,17 @@ public class LinkServerHost(
                 if (envelope.Type == "pair.request")
                 {
                     isPinned = await HandlePairRequestAsync(envelope, connection, ct);
+                    continue;
+                }
+
+                if (envelope.Type == "pair.resume")
+                {
+                    var resumePayload = (JsonElement)envelope.Payload!;
+                    var deviceId = resumePayload.GetProperty("deviceId").GetString() ?? "";
+                    isPinned = pairingStore.IsPaired(deviceId, certs.Fingerprint);
+                    if (isPinned) connection.DeviceId = deviceId;
+                    await connection.SendAsync(new Envelope("pair.resumed", envelope.Id, Now(),
+                        new { ok = isPinned }), ct);
                     continue;
                 }
 

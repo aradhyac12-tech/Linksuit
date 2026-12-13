@@ -19,7 +19,13 @@
 4. PC verifies code (single-use, 2-minute expiry), responds `pair.accept { deviceId, certFingerprint }`.
 5. Both sides store the peer's cert fingerprint (`%APPDATA%/LinkSuite/peers.json`
    and app-private storage on Android) and pin it for all future connections.
-6. Re-pairing requires physically approving on the PC tray menu ("Approve new device").
+6. Pairing is permanent, with no expiry and no re-approval on reconnect: every
+   new TCP connection (app restart, PC sleep/wake, wifi drop) sends
+   `pair.resume { deviceId }` using the deviceId issued in step 4 instead of
+   repeating steps 1-4, and the PC accepts it immediately if that deviceId is
+   still in `peers.json` (`pair.resumed { ok }`). The code + tray approval in
+   steps 1-4 is a one-time "first ever pairing" step only. Forgetting the
+   pairing (either side) is the only way to require it again.
 
 No long-lived shared secret beyond the pinned certificate is stored. Nothing
 resembling a Windows account password/PIN is ever transmitted or stored by

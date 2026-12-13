@@ -164,7 +164,21 @@ def handle(conn):
         # happened to send something else first, which is why this went
         # unnoticed.
         def dispatch(msg):
-            if msg["type"] == "file.ack":
+            if msg["type"] == "pair.resume":
+                # Real LinkServerHost.cs honors this forever (PairingStore has
+                # no expiry) for any deviceId it already issued - mirror that
+                # here rather than modeling an expiry this mock doesn't have
+                # either.
+                resp = {
+                    "type": "pair.resumed",
+                    "id": str(uuid.uuid4()),
+                    "ts": int(time.time() * 1000),
+                    "payload": {"ok": msg.get("payload", {}).get("deviceId") == DEVICE_ID},
+                }
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT pair.resumed", flush=True)
+            elif msg["type"] == "file.ack":
                 with file_lock:
                     if msg.get("id") == pending_file_ack.get("id") and msg.get("payload", {}).get("accepted"):
                         content = pending_file_ack["content"]

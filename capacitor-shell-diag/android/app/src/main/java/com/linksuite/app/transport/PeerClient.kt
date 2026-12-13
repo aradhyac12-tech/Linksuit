@@ -25,22 +25,47 @@ class PeerClient(private val context: Context) {
     private var writer: PrintWriter? = null
     private val pluginHandlers = mutableMapOf<String, (JSONObject) -> Unit>()
 
+    // Pairing itself is permanent (PairingStore has no expiry, and the PC
+    // honors pair.resume forever - see LinkServerHost.cs). This flag only
+    // controls whether a DROPPED CONNECTION (wifi blip, PC sleep/wake, app
+    // backgrounded) should keep trying to come back on its own; it has
+    // nothing to do with the pairing itself ever expiring. Only an explicit
+    // disconnect() (user action) turns it off.
+    @Volatile private var shouldStayConnected = false
+
     fun onMessage(typePrefix: String, handler: (JSONObject) -> Unit) {
         pluginHandlers[typePrefix] = handler
     }
 
     fun connect() {
-        scope.launch {
-            val peer = PairingStore(context).getPairedPeer() ?: return@launch
+        shouldStayConnected = true
+        scope.launch { connectLoop() }
+    }
+
+    private suspend fun connectLoop() {
+        val peer = PairingStore(context).getPairedPeer() ?: return
+        var backoffMs = 2_000L
+        while (shouldStayConnected) {
             try {
                 val pinnedTrustManager = buildPinnedTrustManager(peer.certFingerprint)
                 val sslContext = SSLContext.getInstance("TLS").apply {
                     init(null, arrayOf(pinnedTrustManager), null)
                 }
                 val factory: SSLSocketFactory = sslContext.socketFactory
-                socket = factory.createSocket(peer.host, peer.port)
-                writer = PrintWriter((socket as Socket).getOutputStream(), true)
-                val reader = BufferedReader(InputStreamReader((socket as Socket).getInputStream()))
+                val s = factory.createSocket() as Socket
+                s.connect(java.net.InetSocketAddress(peer.host, peer.port), 10_000)
+                socket = s
+                writer = PrintWriter(s.getOutputStream(), true)
+                val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+
+                backoffMs = 2_000L // a successful connect resets the backoff
+
+                // Pairing is permanent: this device was already approved once
+                // (pair.request, which needed the code + tray click) and
+                // never needs to be approved again. pair.resume just tells
+                // the PC "it's me again" using the deviceId it issued back
+                // then - no code, no approval, no expiry.
+                send("pair.resume", JSONObject().put("deviceId", peer.deviceId))
 
                 var line: String?
                 while (reader.readLine().also { line = it } != null) {
@@ -49,8 +74,15 @@ class PeerClient(private val context: Context) {
                     pluginHandlers[prefix]?.invoke(envelope)
                 }
             } catch (e: Exception) {
-                // reconnect with backoff in the real build
+                // Connection dropped or never came up - fall through to the
+                // backoff-and-retry below, unless the user explicitly
+                // disconnected while we were trying.
             }
+            socket = null
+            writer = null
+            if (!shouldStayConnected) break
+            delay(backoffMs)
+            backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
         }
     }
 
@@ -66,6 +98,7 @@ class PeerClient(private val context: Context) {
     }
 
     fun disconnect() {
+        shouldStayConnected = false
         scope.cancel()
         socket?.close()
     }

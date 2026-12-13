@@ -432,6 +432,28 @@ def main():
             sys.exit(1)
     print("POWER COMMANDS (sleep/hibernate/cancel) ACKED CONFIRMED", flush=True)
 
+    # 18. Pairing is permanent: disconnect (simulating a dropped connection,
+    # app background, or PC sleep/wake) and reconnect - WITHOUT forget() or
+    # any re-pairing step - then confirm a command still works. This is the
+    # actual behavior the "pairing should be permanent, no session timeout"
+    # request needs verified: the old code required a brand new pair.request
+    # (code + tray approval) on every single reconnect, which from a user's
+    # perspective looked exactly like the pairing itself expiring.
+    eval_js("Capacitor.Plugins.LinkSuite.disconnect().then(r => JSON.stringify(r))", await_promise=True)
+    time.sleep(1)
+    eval_js("Capacitor.Plugins.LinkSuite.connect().then(r => JSON.stringify(r))", await_promise=True)
+    time.sleep(2)  # let the reconnect + pair.resume round trip land
+    resume_stats = eval_js(
+        "Capacitor.Plugins.LinkSuite.requestStats().then(r => JSON.stringify(r)).catch(e => 'THREW:' + e)",
+        await_promise=True,
+    )
+    resume_value = resume_stats.get("result", {}).get("result", {}).get("value", "")
+    print("POST-RECONNECT STATS RESULT:", resume_value, flush=True)
+    if "THREW" in str(resume_value) or '"cpuPercent"' not in str(resume_value):
+        print(f"FAILED: a command after reconnecting (no re-pair) did not work: {resume_value!r}", flush=True)
+        sys.exit(1)
+    print("PERMANENT PAIRING (reconnect with no re-pairing step, via pair.resume) CONFIRMED", flush=True)
+
 
 if __name__ == "__main__":
     main()
