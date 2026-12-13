@@ -31,6 +31,10 @@ internal sealed class CommandRouter
                     await conn.TrySendAsync("stats.snapshot", await SystemStats.SnapshotAsync());
                     break;
 
+                case "media.nowplaying.request":
+                    await conn.TrySendAsync("media.nowplaying", await MediaSessionInfo.SnapshotAsync(), env.Id);
+                    break;
+
                 case "lock.state.request":
                     await conn.TrySendAsync("lock.state", new JsonObject { ["locked"] = LockState.IsLocked });
                     break;

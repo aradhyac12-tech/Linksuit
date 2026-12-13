@@ -481,6 +481,25 @@ def main():
         sys.exit(1)
     print("VOLUME SLIDER (set + get) ROUND TRIP CONFIRMED", flush=True)
 
+    nowplaying_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.requestNowPlaying().then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    nowplaying_value = nowplaying_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(nowplaying_value, str) or '"title":"MockTrack"' not in nowplaying_value.replace(" ", ""):
+        print(f"FAILED: requestNowPlaying did not return the mock track: {nowplaying_resp!r}", flush=True)
+        sys.exit(1)
+    print("NOW PLAYING REQUEST ROUND TRIP CONFIRMED", flush=True)
+
+    notif_dump_now_playing = subprocess.run(
+        ["adb", "shell", "dumpsys", "notification", "--noredact"],
+        capture_output=True, text=True
+    ).stdout
+    if "linksuite_now_playing" not in notif_dump_now_playing or "Mock Track" not in notif_dump_now_playing:
+        print("FAILED: now-playing media notification (with the mock track's title) never showed up in dumpsys notification", flush=True)
+        sys.exit(1)
+    print("NOW PLAYING MEDIA NOTIFICATION CONFIRMED", flush=True)
+
     # 17. PC file browser: list, search, open, delete, and pull a file (which
     # arrives through the same file.offer/file.chunk path already proven above).
     list_resp = eval_js(

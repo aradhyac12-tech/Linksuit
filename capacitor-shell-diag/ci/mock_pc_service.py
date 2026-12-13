@@ -241,6 +241,15 @@ def handle(conn):
                 f.flush()
                 print("MOCKPC SENT lock.state (locked=false)", flush=True)
 
+            elif msg["type"] == "media.nowplaying.request":
+                resp = {"type": "media.nowplaying", "id": msg.get("id"),
+                        "ts": int(time.time() * 1000),
+                        "payload": {"available": True, "title": "Mock Track", "artist": "Mock Artist",
+                                    "appName": "MockPlayer.exe", "playing": True}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT media.nowplaying", flush=True)
+
             elif msg["type"] == "power.action":
                 action = msg.get("payload", {}).get("action")
                 ok = action in ("lock", "sleep", "hibernate", "restart", "shutdown")

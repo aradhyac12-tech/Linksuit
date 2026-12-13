@@ -49,6 +49,7 @@ document.addEventListener("DOMContentLoaded", function () {
       loadBrightness();
       refreshLockState();
       loadVolume();
+      loadNowPlaying();
       if (!fsPath && fsList.children.length === 0) fsNavigate("");
     } else if (state === "revoked") {
       setBadge("Pair again", "badge-unpaired");
@@ -868,6 +869,25 @@ document.addEventListener("DOMContentLoaded", function () {
     LinkSuite.requestLockState().then(function (res) { setLockUi(!!res.locked); }).catch(function () { /* leave as-is */ });
   }
   LinkSuite.addListener("lockStateChanged", function (data) { setLockUi(!!data.locked); });
+
+  // ---- Now playing (mirrored from the PC; the phone also gets a real Android media
+  // notification for this via NowPlayingNotifier, this is just the in-app view) ----
+  var nowPlaying = document.getElementById("nowPlaying");
+  var nowPlayingTitle = document.getElementById("nowPlayingTitle");
+  var nowPlayingArtist = document.getElementById("nowPlayingArtist");
+  function applyNowPlaying(data) {
+    if (!data || !data.available || (!data.title && !data.artist)) {
+      nowPlaying.classList.add("hidden");
+      return;
+    }
+    nowPlayingTitle.textContent = data.title || "(untitled)";
+    nowPlayingArtist.textContent = data.artist + (data.playing ? "" : " - paused");
+    nowPlaying.classList.remove("hidden");
+  }
+  LinkSuite.addListener("nowPlayingChanged", applyNowPlaying);
+  function loadNowPlaying() {
+    LinkSuite.requestNowPlaying().then(applyNowPlaying).catch(function () { /* fine - PC may not support it */ });
+  }
 
   // ---- Media controls ----
   var mediaStatus = document.getElementById("mediaStatus");

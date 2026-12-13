@@ -71,6 +71,15 @@ p { margin: 0 0 10px; }
   line-height: 1.5;
 }
 
+.now-playing {
+  background: var(--surface-2);
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.now-playing-title { font-weight: 650; margin: 0 0 2px; }
+.now-playing-artist { color: var(--text-muted); font-size: 0.85rem; margin: 0; }
+
 .badge {
   display: inline-flex;
   align-items: center;

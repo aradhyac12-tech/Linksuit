@@ -61,6 +61,7 @@ dependencies {
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "androidx.media:media:1.7.0" // MediaSessionCompat + NotificationCompat.MediaStyle for now-playing
     // Same QR scanner the native LinkSuite app uses to read the PC tray's
     // pairing QR (see android-app/app/build.gradle.kts) - lets pairing read
     // host/port/code from the QR instead of the user typing the PC's IP.

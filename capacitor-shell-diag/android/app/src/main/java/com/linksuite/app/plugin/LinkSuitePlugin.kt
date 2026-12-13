@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -69,6 +70,27 @@ class LinkSuitePlugin : Plugin() {
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var peerClient: PeerClient? = null
+    private var nowPlayingNotifierInstance: com.linksuite.app.media.NowPlayingNotifier? = null
+
+    override fun handleOnDestroy() {
+        nowPlayingNotifierInstance?.release()
+        super.handleOnDestroy()
+    }
+
+    // Android 13+ (API 33) made notifications a dangerous/runtime permission; without it,
+    // NotificationManagerCompat.notify() just silently does nothing - no crash, no error, the
+    // file-transfer progress bar and now-playing notification would simply never appear. Fires the
+    // system prompt once on connect; no result callback is wired up because there is nothing to
+    // gate on it - the rest of the app works the same either way, these notifications just won't
+    // show if the user declines.
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) return
+        val act = activity ?: return
+        androidx.core.app.ActivityCompat.requestPermissions(act, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9201)
+    }
 
     // Incoming PC -> phone file transfers in progress, keyed by transferId.
     private data class InTransfer(val name: String, var stream: OutputStream?, val totalSize: Long = 0, var received: Long = 0)
@@ -363,6 +385,7 @@ class LinkSuitePlugin : Plugin() {
     private fun beginConnect(): Boolean {
         val peer = PairingStore(context).getPairedPeer() ?: return false
         peerClient?.disconnect() // never leave two reconnect loops running
+        requestNotificationPermissionIfNeeded() // for the file-transfer and now-playing notifications
         val client = PeerClient(context)
         client.onStateChanged = { st ->
             val data = JSObject()
@@ -526,6 +549,54 @@ class LinkSuitePlugin : Plugin() {
                 ret.put("muted", payload.optBoolean("muted", false))
                 pendingMedia.remove(envelope.optString("id"))?.resolve(ret)
             }
+            "media.nowplaying" -> {
+                val payload = envelope.getJSONObject("payload")
+                val ret = JSObject()
+                ret.put("available", payload.optBoolean("available", false))
+                ret.put("title", payload.optString("title", ""))
+                ret.put("artist", payload.optString("artist", ""))
+                ret.put("appName", payload.optString("appName", ""))
+                ret.put("playing", payload.optBoolean("playing", false))
+                // A pending id means a one-off requestNowPlaying() call; no id (or no matching call)
+                // means this is the PC pushing an unsolicited update, which is the common case -
+                // either way, keep the lock-screen/notification mirror in sync.
+                pendingMedia.remove(envelope.optString("id"))?.resolve(ret)
+                notifyListeners("nowPlayingChanged", ret)
+                nowPlayingNotifier.update(
+                    ret.getBoolean("available"), ret.getString("title") ?: "", ret.getString("artist") ?: "", ret.getBoolean("playing")
+                )
+            }
+        }
+    }
+
+    // Real Android media notification (lock screen / quick settings controls) mirroring whatever is
+    // playing on the PC - not local playback. Created lazily since it needs a live Context.
+    private val nowPlayingNotifier by lazy {
+        com.linksuite.app.media.NowPlayingNotifier(
+            context,
+            onPlayPause = { sendBareMediaAction("playPause") },
+            onNext = { sendBareMediaAction("next") },
+            onPrevious = { sendBareMediaAction("previous") }
+        ).also { nowPlayingNotifierInstance = it }
+    }
+
+    // Fire-and-forget version of the mediaControl() flow below, for notification button taps that
+    // have no PluginCall to resolve.
+    private fun sendBareMediaAction(action: String) {
+        val client = liveClient() ?: return
+        client.send("media.control", JSONObject().put("action", action), id = UUID.randomUUID().toString())
+    }
+
+    @PluginMethod
+    fun requestNowPlaying(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) { call.reject("Not connected to the PC right now - it reconnects automatically."); return }
+        val id = UUID.randomUUID().toString()
+        pendingMedia[id] = call
+        client.send("media.nowplaying.request", JSONObject(), id)
+        scope.launch {
+            kotlinx.coroutines.delay(5_000)
+            pendingMedia.remove(id)?.reject("The PC didn't confirm. Check that LinkSuite is running.")
         }
     }
 

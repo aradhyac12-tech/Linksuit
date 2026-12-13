@@ -48,6 +48,10 @@ internal static class Program
 
             LockState.Start();
             LockState.Changed += locked => _ = Services.Server.BroadcastAsync("lock.state", new System.Text.Json.Nodes.JsonObject { ["locked"] = locked });
+
+            _ = MediaSessionInfo.StartAsync();
+            MediaSessionInfo.Changed += () => _ = Task.Run(async () =>
+                await Services.Server.BroadcastAsync("media.nowplaying", await MediaSessionInfo.SnapshotAsync()));
         }
         catch (Exception ex)
         {
