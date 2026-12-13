@@ -322,8 +322,12 @@ select {
   padding: 10px 0;
   border-bottom: 1px solid var(--border);
   font-size: 0.88rem;
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .fs-entry:last-child { border-bottom: none; }
+.fs-entry input[type="checkbox"] { width: auto; margin: 0; flex-shrink: 0; }
 .fs-entry .fs-name {
   flex: 1;
   overflow: hidden;
@@ -332,14 +336,31 @@ select {
   cursor: pointer;
 }
 .fs-entry .fs-size { color: var(--text-muted); font-size: 0.78rem; white-space: nowrap; }
-.fs-entry button {
-  width: auto;
-  display: inline-block;
-  padding: 6px 10px;
-  margin: 0;
-  font-size: 0.78rem;
-  border-radius: 8px;
+.fs-menu {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-float);
+  z-index: 5;
+  overflow: hidden;
+  min-width: 150px;
 }
+.fs-menu button {
+  width: 100%;
+  display: block;
+  margin: 0;
+  border-radius: 0;
+  border: none;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  padding: 11px 13px;
+  font-weight: 500;
+}
+.fs-menu button.danger { color: var(--danger); background: var(--surface); }
 
 /* PC apps / services rows, shared layout with fs-entry + a three-dot menu */
 .mgr-entry {

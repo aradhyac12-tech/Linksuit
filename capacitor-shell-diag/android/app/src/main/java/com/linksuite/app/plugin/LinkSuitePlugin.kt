@@ -1105,6 +1105,52 @@ class LinkSuitePlugin : Plugin() {
         return uri?.let { context.contentResolver.openOutputStream(it) }
     }
 
+    // Shares a file this phone already pulled from the PC (via fsDownload) through the normal
+    // Android share sheet - looks it up by name in the MediaStore Downloads/LinkSuite folder that
+    // openDownloadStream() above writes into, rather than needing a path/Uri round-tripped from JS.
+    @PluginMethod
+    fun shareDownloadedFile(call: PluginCall) {
+        val name = call.getString("name") ?: run { call.reject("name is required"); return }
+        val uri = findDownloadedFileUri(name)
+        if (uri == null) {
+            call.reject("Couldn't find \"$name\" - download it again first.")
+            return
+        }
+        val mime = context.contentResolver.getType(uri) ?: "*/*"
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(shareIntent, name).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(chooser)
+            call.resolve(JSObject().put("ok", true))
+        } catch (ex: android.content.ActivityNotFoundException) {
+            // No app on the device can handle a share of this type (e.g. a bare test image with
+            // nothing installed) - tell the UI plainly instead of crashing.
+            call.resolve(JSObject().put("ok", false).put("error", "No app on this phone can receive that file."))
+        }
+    }
+
+    private fun findDownloadedFileUri(name: String): Uri? {
+        val projection = arrayOf(MediaStore.Downloads._ID)
+        val selection = "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} = ?"
+        val args = arrayOf(name, Environment.DIRECTORY_DOWNLOADS + "/LinkSuite/")
+        context.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args,
+            "${MediaStore.Downloads.DATE_ADDED} DESC"
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID))
+                return Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id.toString())
+            }
+        }
+        return null
+    }
+
     private fun queryDisplayName(uri: Uri): String? {
         context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)

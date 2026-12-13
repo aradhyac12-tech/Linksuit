@@ -523,6 +523,33 @@ def main():
         sys.exit(1)
     print("FILE BROWSER: DOWNLOAD (PULL) REQUEST CONFIRMED", flush=True)
 
+    # Share sheet: "mockpc-test.txt" was already pulled down for real in step 7 (it's sitting in
+    # MediaStore Downloads/LinkSuite), so this exercises the actual file lookup + Intent.ACTION_SEND
+    # path, not just a mocked round trip. A bare CI emulator usually has no app that can receive a
+    # share, so either ok:true (something handled it) or the graceful "no app can receive" message
+    # is acceptable - what FAILs the test is a crash/exception or the file not being found at all.
+    share_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.shareDownloadedFile({name:'mockpc-test.txt'})"
+        ".then(r => JSON.stringify(r)).catch(e => 'REJECTED:' + e.message)",
+        await_promise=True,
+    )
+    share_value = share_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(share_value, str) or share_value.startswith("REJECTED") or "couldn't find" in share_value.lower():
+        print(f"FAILED: shareDownloadedFile couldn't locate the file it just downloaded: {share_resp!r}", flush=True)
+        sys.exit(1)
+    print("FILE BROWSER: SHARE (download -> Android share sheet) CONFIRMED", flush=True)
+
+    unknown_share_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.shareDownloadedFile({name:'does-not-exist.txt'})"
+        ".then(r => 'RESOLVED:' + JSON.stringify(r)).catch(e => 'REJECTED:' + e.message)",
+        await_promise=True,
+    )
+    unknown_share_value = unknown_share_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(unknown_share_value, str) or not unknown_share_value.startswith("REJECTED"):
+        print(f"FAILED: sharing a nonexistent download should have rejected cleanly: {unknown_share_resp!r}", flush=True)
+        sys.exit(1)
+    print("SHARE OF UNKNOWN FILE REJECTED CLEANLY CONFIRMED", flush=True)
+
     # 17b. Lock the PC (the one direction of "screen lock" that can actually work -
     # see PowerControl.cs for why remote *unlock* is deliberately not implemented).
     lock_resp = eval_js(

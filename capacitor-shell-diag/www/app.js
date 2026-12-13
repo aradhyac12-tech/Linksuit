@@ -215,65 +215,141 @@ document.addEventListener("DOMContentLoaded", function () {
       (data.bytes / 1024).toFixed(0) + " KB" + (data.total > 0 ? " / " + (data.total / 1024).toFixed(0) + " KB" : "") + ")";
   });
 
-  // ---- PC file browser ----
+  // ---- PC file browser: File-Explorer-style navigation, long-press menu, multi-select ----
   var fsCurrentPath = document.getElementById("fsCurrentPath");
   var fsList = document.getElementById("fsList");
   var fsStatus = document.getElementById("fsStatus");
+  var fsSelectBtn = document.getElementById("fsSelectBtn");
+  var fsSelectionBar = document.getElementById("fsSelectionBar");
+  var fsSelectionCount = document.getElementById("fsSelectionCount");
   var fsPath = ""; // "" means "drives" (top level)
+  var fsSelectMode = false;
+  var fsSelected = {}; // fullPath -> entry, while fsSelectMode is on
+
+  function fsFullPath(e) {
+    return e.path || (fsPath ? (fsPath.replace(/[\\/]+$/, "") + "\\" + e.name) : e.name);
+  }
+
+  function fsCloseMenus() {
+    Array.prototype.forEach.call(document.querySelectorAll(".fs-menu"), function (m) { m.remove(); });
+  }
+  document.addEventListener("click", function () { fsCloseMenus(); });
+
+  function fsUpdateSelectionBar() {
+    var count = Object.keys(fsSelected).length;
+    fsSelectionBar.classList.toggle("hidden", !fsSelectMode || count === 0);
+    fsSelectionCount.textContent = count + " selected";
+  }
+
+  function fsSetSelectMode(on) {
+    fsSelectMode = on;
+    fsSelected = {};
+    fsSelectBtn.textContent = on ? "Cancel" : "Select";
+    fsUpdateSelectionBar();
+    fsRenderEntries(fsLastEntries);
+  }
+  fsSelectBtn.addEventListener("click", function () { fsSetSelectMode(!fsSelectMode); });
+
+  // Long-press (file or folder): the "hold a file for options" the Explorer-style browsing asked for.
+  // Works for touch and mouse so it's testable from a desktop/CI driver too.
+  function fsBindLongPress(el, onLongPress, onTap) {
+    var timer = null, fired = false;
+    var start = function () {
+      fired = false;
+      timer = setTimeout(function () { fired = true; onLongPress(); }, 550);
+    };
+    var cancel = function () { if (timer) clearTimeout(timer); };
+    el.addEventListener("touchstart", start, { passive: true });
+    el.addEventListener("touchend", function () { cancel(); if (!fired) onTap(); });
+    el.addEventListener("touchmove", cancel);
+    el.addEventListener("mousedown", start);
+    el.addEventListener("mouseup", function () { cancel(); if (!fired) onTap(); });
+    el.addEventListener("mouseleave", cancel);
+    el.addEventListener("contextmenu", function (ev) { ev.preventDefault(); cancel(); onLongPress(); });
+  }
+
+  function fsShowMenu(row, e, fullPath) {
+    fsCloseMenus();
+    var menu = document.createElement("div");
+    menu.className = "fs-menu";
+    var actions = [];
+    if (!e.isDir) {
+      actions.push({ label: "Share...", run: function () { fsDownload(fullPath, { thenShare: true }); } });
+      actions.push({ label: "Download", run: function () { fsDownload(fullPath); } });
+    }
+    actions.push({ label: "Open on PC", run: function () {
+      fsStatus.textContent = "Opening on PC...";
+      LinkSuite.fsOpen({ path: fullPath }).then(function (res) {
+        fsStatus.textContent = res.ok ? "Opened on PC." : (res.error || "Couldn't open that.");
+      }).catch(function (err) { fsStatus.textContent = "Failed: " + (err.message || err); });
+    } });
+    actions.push({ label: "Select", run: function () { fsSetSelectMode(true); fsSelected[fullPath] = e; fsUpdateSelectionBar(); fsRenderEntries(fsLastEntries); } });
+    actions.push({ label: "Delete", danger: true, run: function () {
+      if (!window.confirm("Delete \"" + e.name + "\" on the PC? (Goes to its Recycle Bin.)")) return;
+      LinkSuite.fsDelete({ path: fullPath }).then(function (res) {
+        if (res.ok) { fsStatus.textContent = "Deleted."; fsNavigate(fsPath); }
+        else fsStatus.textContent = res.error || "Couldn't delete that.";
+      }).catch(function (err) { fsStatus.textContent = "Failed: " + (err.message || err); });
+    } });
+    actions.forEach(function (a) {
+      var b = document.createElement("button");
+      if (a.danger) b.className = "danger";
+      b.textContent = a.label;
+      b.addEventListener("click", function (ev) { ev.stopPropagation(); menu.remove(); a.run(); });
+      menu.appendChild(b);
+    });
+    row.appendChild(menu);
+  }
+
+  var fsLastEntries = [];
 
   function fsRenderEntries(entries) {
+    fsLastEntries = entries || [];
     fsList.innerHTML = "";
-    if (!entries.length) {
+    if (!fsLastEntries.length) {
       fsList.innerHTML = '<p class="hint">Empty.</p>';
       return;
     }
-    entries.forEach(function (e) {
+    fsLastEntries.forEach(function (e) {
+      var fullPath = fsFullPath(e);
       var row = document.createElement("div");
       row.className = "fs-entry";
+      row.style.position = "relative";
+
+      if (fsSelectMode) {
+        var check = document.createElement("input");
+        check.type = "checkbox";
+        check.checked = !!fsSelected[fullPath];
+        check.addEventListener("click", function (ev) { ev.stopPropagation(); });
+        check.addEventListener("change", function () {
+          if (check.checked) fsSelected[fullPath] = e; else delete fsSelected[fullPath];
+          fsUpdateSelectionBar();
+        });
+        row.appendChild(check);
+      }
+
       var nameSpan = document.createElement("span");
       nameSpan.className = "fs-name";
-      nameSpan.textContent = (e.isDir ? "📁 " : "📄 ") + e.name;
+      nameSpan.textContent = (e.isDir ? "[dir] " : "") + e.name;
       var sizeSpan = document.createElement("span");
       sizeSpan.className = "fs-size";
       sizeSpan.textContent = e.isDir ? "" : (e.size / 1024).toFixed(0) + " KB";
       row.appendChild(nameSpan);
       row.appendChild(sizeSpan);
 
-      var fullPath = e.path || (fsPath ? (fsPath.replace(/[\\/]+$/, "") + "\\" + e.name) : e.name);
-
-      if (e.isDir) {
-        nameSpan.addEventListener("click", function () { fsNavigate(fullPath); });
-      } else {
-        nameSpan.addEventListener("click", function () { fsDownload(fullPath); });
-        var dlBtn = document.createElement("button");
-        dlBtn.className = "secondary";
-        dlBtn.textContent = "⬇";
-        dlBtn.addEventListener("click", function () { fsDownload(fullPath); });
-        row.appendChild(dlBtn);
-      }
-
-      var openBtn = document.createElement("button");
-      openBtn.className = "secondary";
-      openBtn.textContent = "Open";
-      openBtn.addEventListener("click", function () {
-        fsStatus.textContent = "Opening on PC...";
-        LinkSuite.fsOpen({ path: fullPath }).then(function (res) {
-          fsStatus.textContent = res.ok ? "Opened on PC." : (res.error || "Couldn't open that.");
-        }).catch(function (err) { fsStatus.textContent = "Failed: " + (err.message || err); });
+      fsBindLongPress(row, function () {
+        if (!fsSelectMode) fsShowMenu(row, e, fullPath);
+      }, function () {
+        if (fsSelectMode) {
+          if (fsSelected[fullPath]) delete fsSelected[fullPath]; else fsSelected[fullPath] = e;
+          fsUpdateSelectionBar();
+          fsRenderEntries(fsLastEntries);
+        } else if (e.isDir) {
+          fsNavigate(fullPath);
+        } else {
+          fsDownload(fullPath);
+        }
       });
-      row.appendChild(openBtn);
-
-      var delBtn = document.createElement("button");
-      delBtn.className = "danger";
-      delBtn.textContent = "Delete";
-      delBtn.addEventListener("click", function () {
-        if (!window.confirm("Delete \"" + e.name + "\" on the PC? (Goes to its Recycle Bin.)")) return;
-        LinkSuite.fsDelete({ path: fullPath }).then(function (res) {
-          if (res.ok) { fsStatus.textContent = "Deleted."; fsNavigate(fsPath); }
-          else fsStatus.textContent = res.error || "Couldn't delete that.";
-        }).catch(function (err) { fsStatus.textContent = "Failed: " + (err.message || err); });
-      });
-      row.appendChild(delBtn);
 
       fsList.appendChild(row);
     });
@@ -281,21 +357,58 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function fsNavigate(path) {
     fsStatus.textContent = "Loading...";
+    fsCloseMenus();
     LinkSuite.fsList({ path: path }).then(function (res) {
       if (!res.ok) { fsStatus.textContent = res.error || "Couldn't list that folder."; return; }
       fsPath = res.path;
       fsCurrentPath.textContent = fsPath || "Drives";
       fsStatus.textContent = "";
+      fsSetSelectMode(false);
       fsRenderEntries(res.entries);
     }).catch(function (err) { fsStatus.textContent = "Failed: " + (err.message || err); });
   }
 
-  function fsDownload(path) {
+  var fsPendingShare = {}; // name -> true, consumed by the fileReceived listener below
+  function fsDownload(path, opts) {
+    var name = path.replace(/^.*[\\/]/, "");
+    if (opts && opts.thenShare) fsPendingShare[name] = true;
     fsStatus.textContent = "Requesting " + path + "...";
     LinkSuite.fsDownload({ path: path }).then(function (res) {
       fsStatus.textContent = res.ok ? "Downloading " + res.name + "..." : (res.error || "Couldn't download that.");
     }).catch(function (err) { fsStatus.textContent = "Failed: " + (err.message || err); });
   }
+
+  LinkSuite.addListener("fileReceived", function (data) {
+    if (fsPendingShare[data.name]) {
+      delete fsPendingShare[data.name];
+      LinkSuite.shareDownloadedFile({ name: data.name }).catch(function (err) {
+        fsStatus.textContent = "Couldn't open the share sheet: " + (err.message || err);
+      });
+    }
+  });
+
+  document.getElementById("fsSelectionDownloadBtn").addEventListener("click", function () {
+    var items = Object.keys(fsSelected).map(function (p) { return { path: p, entry: fsSelected[p] }; });
+    var files = items.filter(function (it) { return !it.entry.isDir; });
+    if (!files.length) { fsStatus.textContent = "Select at least one file (folders can't be pulled as one piece yet)."; return; }
+    fsStatus.textContent = "Downloading " + files.length + " file(s)...";
+    files.forEach(function (it) { fsDownload(it.path); });
+    fsSetSelectMode(false);
+  });
+
+  document.getElementById("fsSelectionDeleteBtn").addEventListener("click", function () {
+    var items = Object.keys(fsSelected).map(function (p) { return { path: p, entry: fsSelected[p] }; });
+    if (!items.length) return;
+    if (!window.confirm("Delete " + items.length + " item(s) on the PC? (Goes to its Recycle Bin.)")) return;
+    fsStatus.textContent = "Deleting...";
+    var remaining = items.length;
+    items.forEach(function (it) {
+      LinkSuite.fsDelete({ path: it.path }).catch(function () {}).then(function () {
+        remaining -= 1;
+        if (remaining === 0) { fsSetSelectMode(false); fsNavigate(fsPath); }
+      });
+    });
+  });
 
   document.getElementById("fsUpBtn").addEventListener("click", function () {
     if (!fsPath) return;

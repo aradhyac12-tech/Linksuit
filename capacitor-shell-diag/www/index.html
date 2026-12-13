@@ -79,15 +79,21 @@
 
     <section class="card">
       <h2>Browse PC files</h2>
-      <p class="hint">Browse, search, open, delete, or pull files from the PC.</p>
+      <p class="hint">Tap a folder to open it, tap a file to pull it over. Hold any item for more options, or use Select for several at once.</p>
       <div class="row">
-        <button id="fsUpBtn" class="secondary">⬆ Up</button>
+        <button id="fsUpBtn" class="secondary">Up</button>
         <button id="fsHomeBtn" class="secondary">Drives</button>
+        <button id="fsSelectBtn" class="secondary">Select</button>
       </div>
       <p class="hint" id="fsCurrentPath" style="word-break:break-all"></p>
       <label>Search (current drive)<input id="fsSearchInput" type="text" placeholder="report.docx" autocapitalize="off" autocorrect="off" /></label>
       <button id="fsSearchBtn" class="secondary">Search</button>
       <div id="fsList"></div>
+      <div id="fsSelectionBar" class="row hidden">
+        <span class="hint" id="fsSelectionCount" style="flex:1;align-self:center"></span>
+        <button id="fsSelectionDownloadBtn" class="secondary">Download</button>
+        <button id="fsSelectionDeleteBtn" class="danger">Delete</button>
+      </div>
       <p class="hint" id="fsStatus"></p>
     </section>
 
