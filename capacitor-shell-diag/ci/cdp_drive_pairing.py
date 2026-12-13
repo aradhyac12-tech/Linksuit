@@ -58,8 +58,22 @@ def attach_devtools():
     adb("forward", f"tcp:{DEVTOOLS_PORT}", f"localabstract:{socket_name}")
     time.sleep(1)
 
-    targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{DEVTOOLS_PORT}/json").read())
-    page = next(t for t in targets if t.get("type") == "page")
+    # Retry: right after a relaunch the WebView's own devtools "page" target can take a moment to
+    # register even once the underlying socket exists, especially under the emulator's own
+    # virtualization overhead.
+    page = None
+    for attempt in range(10):
+        try:
+            targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{DEVTOOLS_PORT}/json").read())
+            page = next((t for t in targets if t.get("type") == "page"), None)
+            if page:
+                break
+        except Exception:
+            pass
+        time.sleep(1)
+    if not page:
+        print("FAILED: no 'page' devtools target ever appeared", flush=True)
+        sys.exit(1)
     ws_url = page["webSocketDebuggerUrl"]
     print(f"Connecting to {ws_url}", flush=True)
 
@@ -584,7 +598,12 @@ def main():
         sys.exit(1)
     print("CONNECTION SERVICE STILL RUNNING AFTER FORCE-STOP CONFIRMED", flush=True)
 
-    adb("shell", "am", "start", "-n", f"{PACKAGE}/{LAUNCH_ACTIVITY}")
+    # -W (wait for launch to actually complete) and a settle sleep, mirroring the very first launch
+    # at the top of this script - omitting both here is the likely cause of two prior CI runs dying
+    # silently right at this point (mid-handshake with a WebView that hadn't finished reinitializing
+    # yet, under the emulator's own virtualization overhead).
+    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/{LAUNCH_ACTIVITY}")
+    time.sleep(5)
     eval_js = attach_devtools()
 
     reconnect_started = time.time()
