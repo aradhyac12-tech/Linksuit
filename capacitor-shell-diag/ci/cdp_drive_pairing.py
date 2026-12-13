@@ -517,6 +517,14 @@ def main():
     check("Capacitor.Plugins.LinkSuite.restartService({name:'MockSvc'}).then(r => JSON.stringify(r))",
           '"ok":true', "SERVICES: RESTART")
 
+    # 19. Screen share (phone -> PC): debugSendScreenShareFrame exercises the exact same
+    # screenshare.frame wire round trip the real MediaProjection capture path uses, without the
+    # system screen-capture consent dialog a CDP-scripted test can't drive (same constraint as
+    # debugScanResult). The real on-device capture itself (ScreenShareService) is NOT exercised
+    # here and remains unverified outside a real device test.
+    check("Capacitor.Plugins.LinkSuite.debugSendScreenShareFrame().then(r => JSON.stringify(r))",
+          '"status":"sent"', "SCREEN SHARE: FRAME ROUND TRIP (plumbing only, real capture unverified)")
+
 
 if __name__ == "__main__":
     main()

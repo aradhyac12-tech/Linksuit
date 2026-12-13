@@ -468,6 +468,35 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
+  // ---- Screen share (phone -> PC) ----
+  var screenShareBtn = document.getElementById("screenShareBtn");
+  var screenShareStopBtn = document.getElementById("screenShareStopBtn");
+  var screenShareStatus = document.getElementById("screenShareStatus");
+  screenShareBtn.addEventListener("click", function () {
+    screenShareStatus.textContent = "Requesting permission...";
+    LinkSuite.startScreenShare().then(function () {
+      screenShareStatus.textContent = "Sharing. A notification stays visible while this is on.";
+      screenShareBtn.classList.add("hidden");
+      screenShareStopBtn.classList.remove("hidden");
+    }).catch(function (err) {
+      screenShareStatus.textContent = "Couldn't start: " + (err.message || err);
+    });
+  });
+  screenShareStopBtn.addEventListener("click", function () {
+    LinkSuite.stopScreenShare().then(function () {
+      screenShareStatus.textContent = "Stopped sharing.";
+      screenShareBtn.classList.remove("hidden");
+      screenShareStopBtn.classList.add("hidden");
+    }).catch(function (err) {
+      screenShareStatus.textContent = "Failed: " + (err.message || err);
+    });
+  });
+  LinkSuite.addListener("screenShareStopped", function () {
+    screenShareStatus.textContent = "Stopped (PC disconnected or sharing ended).";
+    screenShareBtn.classList.remove("hidden");
+    screenShareStopBtn.classList.add("hidden");
+  });
+
   // ---- Webcam ----
   var webcamResult = document.getElementById("webcamResult");
   var webcamImage = document.getElementById("webcamImage");

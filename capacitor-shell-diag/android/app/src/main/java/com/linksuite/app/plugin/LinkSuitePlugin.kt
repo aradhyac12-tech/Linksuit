@@ -682,6 +682,92 @@ class LinkSuitePlugin : Plugin() {
         }
     }
 
+    // ---- Phone -> PC screen sharing ----
+    // The reverse direction of the PC's webcam/screenshot: this phone's own screen, captured via
+    // MediaProjection and streamed as JPEG frames over the control channel (modest resolution/
+    // frame rate, so inline base64 is simple and good enough - unlike the PC's webcam/mic, which
+    // use the dedicated binary stream port because those run at a higher rate). The PC side shows
+    // a small viewer window (Ui/ScreenShareViewerForm.cs) and closes it on screenshare.stop or
+    // disconnect.
+
+    private var screenShareActive = false
+
+    @PluginMethod
+    fun startScreenShare(call: PluginCall) {
+        if (liveClient() == null) {
+            call.reject("Not connected to the PC right now - it reconnects automatically.")
+            return
+        }
+        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
+        startActivityForResult(call, mgr.createScreenCaptureIntent(), "onScreenShareConsent")
+    }
+
+    @ActivityCallback
+    private fun onScreenShareConsent(call: PluginCall?, result: androidx.activity.result.ActivityResult) {
+        if (call == null) return
+        if (result.resultCode != android.app.Activity.RESULT_OK || result.data == null) {
+            call.reject("Screen-share permission was not granted")
+            return
+        }
+        val client = liveClient()
+        if (client == null) {
+            call.reject("Not connected to the PC right now - it reconnects automatically.")
+            return
+        }
+        try {
+            com.linksuite.app.screenshare.ScreenShareService.onFrame = { jpeg ->
+                liveClient()?.send(
+                    "screenshare.frame",
+                    JSONObject().put("data", android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP))
+                )
+            }
+            com.linksuite.app.screenshare.ScreenShareService.onStopped = {
+                screenShareActive = false
+                liveClient()?.send("screenshare.stop", JSONObject())
+                notifyListeners("screenShareStopped", JSObject())
+            }
+            val intent = Intent(context, com.linksuite.app.screenshare.ScreenShareService::class.java)
+                .putExtra(com.linksuite.app.screenshare.ScreenShareService.EXTRA_RESULT_CODE, result.resultCode)
+                .putExtra(com.linksuite.app.screenshare.ScreenShareService.EXTRA_RESULT_DATA, result.data)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) context.startForegroundService(intent) else context.startService(intent)
+            client.send("screenshare.start", JSONObject())
+            screenShareActive = true
+            call.resolve(JSObject().put("status", "started"))
+        } catch (e: Exception) {
+            call.reject("Couldn't start screen sharing: ${e.message}")
+        }
+    }
+
+    @PluginMethod
+    fun stopScreenShare(call: PluginCall) {
+        try {
+            context.stopService(Intent(context, com.linksuite.app.screenshare.ScreenShareService::class.java))
+            com.linksuite.app.screenshare.ScreenShareService.onFrame = null
+            com.linksuite.app.screenshare.ScreenShareService.onStopped = null
+            screenShareActive = false
+            liveClient()?.send("screenshare.stop", JSONObject())
+            call.resolve(JSObject().put("status", "stopped"))
+        } catch (e: Exception) {
+            call.reject("Couldn't stop screen sharing: ${e.message}")
+        }
+    }
+
+    // Test-only helper: sends one small, hardcoded JPEG frame through the exact same
+    // screenshare.frame round trip startScreenShare's real frames use, so CI can confirm the wire
+    // format and the PC's viewer-window handling without driving the system's screen-capture
+    // consent dialog - a CDP-scripted test has no way to tap that dialog (same constraint
+    // documented on debugScanResult above). The real MediaProjection capture path itself
+    // (ScreenShareService) is NOT exercised by this and remains unverified on a real device.
+    @PluginMethod
+    fun debugSendScreenShareFrame(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) { call.reject("Not connected"); return }
+        // 1x1 white pixel JPEG, just enough for Image.FromStream on the PC side to decode.
+        val tinyJpeg = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5/ooor6E+aCiiigD/2Q=="
+        client.send("screenshare.frame", JSONObject().put("data", tinyJpeg))
+        call.resolve(JSObject().put("status", "sent"))
+    }
+
     @PluginMethod
     fun getBrightness(call: PluginCall) {
         val client = liveClient()

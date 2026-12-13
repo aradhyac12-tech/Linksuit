@@ -297,6 +297,12 @@ def handle(conn):
                 f.flush()
                 print(f"MOCKPC SENT fs.download.result + file.offer/chunk for {path!r}", flush=True)
 
+            elif msg["type"] in ("screenshare.start", "screenshare.frame", "screenshare.stop"):
+                # Fire-and-forget from the phone's point of view (no ack expected) - the real PC
+                # just shows/hides a viewer window. Logged here so CI output shows it arrived.
+                extra = f" ({len(msg.get('payload', {}).get('data', ''))} b64 chars)" if msg["type"] == "screenshare.frame" else ""
+                print(f"MOCKPC RECEIVED {msg['type']}{extra}", flush=True)
+
             elif msg["type"] == "apps.list":
                 apps = [{"pid": 4242, "name": "mock-pc", "title": "Mock PC Window"}]
                 resp = {"type": "apps.list.result", "id": msg.get("id"), "ts": int(time.time() * 1000),

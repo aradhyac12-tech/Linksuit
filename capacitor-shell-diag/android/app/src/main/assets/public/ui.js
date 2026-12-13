@@ -2,7 +2,8 @@
 (function () {
   var tabs = ["Home", "Share", "Media", "Stats", "Tools", "Logs"];
   var byTitle = { "Clipboard sync": "Share", "Files": "Share", "Browse PC files": "Share", "PC screenshot": "Share",
-    "PC webcam": "Media", "PC microphone": "Media", "Media controls": "Media", "PC system stats": "Stats",
+    "PC webcam": "Media", "PC microphone": "Media", "Media controls": "Media",
+    "Share this phone's screen": "Media", "PC system stats": "Stats",
     "PC apps": "Tools", "PC services": "Tools",
     "Terminal": "Tools", "Connection diagnostic": "Tools" };
 

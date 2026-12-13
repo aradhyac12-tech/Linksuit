@@ -71,6 +71,34 @@ internal sealed class UiHost : Form
 
     public void Notify(string title, string text) => BeginInvoke(() => Services.Tray?.ShowBalloon(title, text));
 
+    // ---------------------------------------------------------------- screen share viewer (phone -> PC)
+
+    private ScreenShareViewerForm? _screenShareForm;
+
+    public void ShowScreenShareFrame(string deviceName, byte[] jpegBytes) => BeginInvoke(() =>
+    {
+        try
+        {
+            if (_screenShareForm == null || _screenShareForm.IsDisposed)
+            {
+                _screenShareForm = new ScreenShareViewerForm(deviceName);
+                _screenShareForm.FormClosed += (_, _) => _screenShareForm = null;
+                _screenShareForm.Show();
+            }
+            _screenShareForm.ShowFrame(jpegBytes);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not show screen-share frame: {ex.Message}");
+        }
+    });
+
+    public void CloseScreenShare() => BeginInvoke(() =>
+    {
+        if (_screenShareForm != null && !_screenShareForm.IsDisposed) _screenShareForm.Close();
+        _screenShareForm = null;
+    });
+
     // ---------------------------------------------------------------- approval
 
     /// <summary>Asks on the PC screen whether a phone may pair. Declines automatically after 2 minutes.</summary>

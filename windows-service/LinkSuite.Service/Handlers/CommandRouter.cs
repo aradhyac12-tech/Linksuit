@@ -99,6 +99,23 @@ internal sealed class CommandRouter
                     await OnFsDownload(conn, env);
                     break;
 
+                case "screenshare.start":
+                    Services.Ui.Notify("LinkSuite", $"{conn.Device.Name} is sharing their screen.");
+                    break;
+                case "screenshare.frame":
+                {
+                    var data = env.Payload.GetString("data");
+                    if (!string.IsNullOrEmpty(data))
+                    {
+                        try { Services.Ui.ShowScreenShareFrame(conn.Device.Name, Convert.FromBase64String(data)); }
+                        catch (Exception ex) { Log.Warn($"Bad screenshare frame from {conn.Device.Name}: {ex.Message}"); }
+                    }
+                    break;
+                }
+                case "screenshare.stop":
+                    Services.Ui.CloseScreenShare();
+                    break;
+
                 case "apps.list":
                     await conn.TrySendAsync("apps.list.result", await Task.Run(AppManager.ListRunningApps), env.Id);
                     break;
@@ -155,6 +172,7 @@ internal sealed class CommandRouter
         StopWebcam(conn);
         StopMic(conn);
         Services.CallMute.Restore();
+        Services.Ui.CloseScreenShare();
     }
 
     // ---------------------------------------------------------------- webcam
