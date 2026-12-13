@@ -78,6 +78,27 @@ internal sealed class CommandRouter
                     StopMic();
                     break;
 
+                case "fs.list":
+                    await conn.TrySendAsync("fs.list.result", await Task.Run(() => FileBrowser.List(env.Payload.GetString("path"))), env.Id);
+                    break;
+
+                case "fs.search":
+                    await conn.TrySendAsync("fs.search.result", await Task.Run(() =>
+                        FileBrowser.Search(env.Payload.GetString("root"), env.Payload.GetString("query") ?? "")), env.Id);
+                    break;
+
+                case "fs.open":
+                    await conn.TrySendAsync("fs.open.result", await Task.Run(() => FileBrowser.Open(env.Payload.GetString("path") ?? "")), env.Id);
+                    break;
+
+                case "fs.delete":
+                    await conn.TrySendAsync("fs.delete.result", await Task.Run(() => FileBrowser.Delete(env.Payload.GetString("path") ?? "")), env.Id);
+                    break;
+
+                case "fs.download":
+                    await OnFsDownload(conn, env);
+                    break;
+
                 case "media.control":
                 {
                     var action = env.Payload.GetString("action") ?? "";
@@ -302,6 +323,65 @@ internal sealed class CommandRouter
             Log.Error($"File transfer {id} failed: {ex.Message}");
             transfer.Abort();
             conn.Transfers.Remove(id);
+        }
+    }
+
+    // ---------------------------------------------------------------- files (PC -> phone, browser-initiated)
+
+    private const int DownloadChunkBytes = 64 * 1024; // matches the phone's own outbound chunk size
+
+    /// <summary>
+    /// Phone picked a file in the browser and asked for it. Reuses the same file.offer/file.chunk
+    /// wire format the phone's own uploads use - LinkSuitePlugin.handleFileEnvelope already accepts
+    /// an unsolicited file.offer from the PC unconditionally, so nothing on the phone side changes.
+    /// </summary>
+    private static async Task OnFsDownload(PeerConnection conn, Envelope env)
+    {
+        var path = env.Payload.GetString("path") ?? "";
+        var transferId = env.Id;
+        try
+        {
+            if (!File.Exists(path))
+            {
+                await conn.TrySendAsync("fs.download.result", new JsonObject { ["ok"] = false, ["error"] = "That file no longer exists." }, env.Id);
+                return;
+            }
+            var info = new FileInfo(path);
+            if (info.Length > MaxFileBytes)
+            {
+                await conn.TrySendAsync("fs.download.result", new JsonObject { ["ok"] = false, ["error"] = "File is too large to send." }, env.Id);
+                return;
+            }
+
+            await conn.TrySendAsync("fs.download.result", new JsonObject { ["ok"] = true, ["name"] = info.Name, ["size"] = info.Length }, env.Id);
+            await conn.TrySendAsync("file.offer", new JsonObject { ["name"] = info.Name, ["size"] = info.Length }, transferId);
+
+            await using var stream = File.OpenRead(path);
+            var buffer = new byte[DownloadChunkBytes];
+            long sent = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer)) > 0)
+            {
+                sent += read;
+                var chunkBytes = read == buffer.Length ? buffer : buffer[..read];
+                await conn.TrySendAsync("file.chunk", new JsonObject
+                {
+                    ["transferId"] = transferId,
+                    ["data"] = Convert.ToBase64String(chunkBytes),
+                    ["final"] = sent >= info.Length
+                });
+            }
+            if (info.Length == 0)
+            {
+                // No bytes to read, so the loop above sent no chunks at all - still need one final marker.
+                await conn.TrySendAsync("file.chunk", new JsonObject { ["transferId"] = transferId, ["data"] = "", ["final"] = true });
+            }
+            Log.Info($"Sent '{info.Name}' ({info.Length} bytes) to {conn.Device.Name} via file browser");
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"fs.download of '{path}' failed: {ex.Message}");
+            await conn.TrySendAsync("fs.download.result", new JsonObject { ["ok"] = false, ["error"] = ex.Message }, env.Id);
         }
     }
 

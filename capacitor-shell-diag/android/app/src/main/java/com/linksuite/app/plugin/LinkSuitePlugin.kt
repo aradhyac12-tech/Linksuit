@@ -71,7 +71,7 @@ class LinkSuitePlugin : Plugin() {
     private var peerClient: PeerClient? = null
 
     // Incoming PC -> phone file transfers in progress, keyed by transferId.
-    private data class InTransfer(val name: String, var stream: OutputStream?)
+    private data class InTransfer(val name: String, var stream: OutputStream?, val totalSize: Long = 0, var received: Long = 0)
     private val incomingTransfers = mutableMapOf<String, InTransfer>()
 
     // Outbound phone -> PC sends awaiting the PC's file.ack before chunking starts.
@@ -388,6 +388,7 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("terminal") { envelope -> handleTerminalEnvelope(envelope) }
         client.onMessage("power") { envelope -> handlePowerEnvelope(envelope) }
         client.onMessage("media") { envelope -> handleMediaEnvelope(envelope) }
+        client.onMessage("fs") { envelope -> handleFsEnvelope(envelope) }
         client.onMessage("display") { envelope -> handleDisplayEnvelope(envelope) }
         client.connect()
         peerClient = client
@@ -480,6 +481,96 @@ class LinkSuitePlugin : Plugin() {
         ret.put("action", payload.optString("action"))
         if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error", "unknown error"))
         call.resolve(ret)
+    }
+
+    // ---- PC file browser: list/search/open/delete, and pulling an arbitrary file to this phone ----
+    // The actual bytes of a pulled file arrive through the same unsolicited file.offer/file.chunk
+    // path the phone's own uploads use (handleFileEnvelope below already accepts any file.offer from
+    // the PC), so fsDownload only has to kick that off and report the initial ok/error + size.
+
+    private val pendingFs = java.util.concurrent.ConcurrentHashMap<String, PluginCall>()
+
+    private fun sendFsRequest(call: PluginCall, type: String, payload: JSONObject) {
+        val client = liveClient()
+        if (client == null) {
+            call.reject("Not connected to the PC right now - it reconnects automatically.")
+            return
+        }
+        val id = UUID.randomUUID().toString()
+        pendingFs[id] = call
+        client.send(type, payload, id = id)
+        scope.launch {
+            kotlinx.coroutines.delay(15_000)
+            pendingFs.remove(id)?.reject("The PC didn't respond.")
+        }
+    }
+
+    @PluginMethod
+    fun fsList(call: PluginCall) {
+        sendFsRequest(call, "fs.list", JSONObject().put("path", call.getString("path") ?: ""))
+    }
+
+    @PluginMethod
+    fun fsSearch(call: PluginCall) {
+        val query = call.getString("query")
+        if (query.isNullOrBlank()) { call.reject("query is required"); return }
+        sendFsRequest(call, "fs.search", JSONObject().put("root", call.getString("root") ?: "").put("query", query))
+    }
+
+    @PluginMethod
+    fun fsOpen(call: PluginCall) {
+        val path = call.getString("path") ?: run { call.reject("path is required"); return }
+        sendFsRequest(call, "fs.open", JSONObject().put("path", path))
+    }
+
+    @PluginMethod
+    fun fsDelete(call: PluginCall) {
+        val path = call.getString("path") ?: run { call.reject("path is required"); return }
+        sendFsRequest(call, "fs.delete", JSONObject().put("path", path))
+    }
+
+    @PluginMethod
+    fun fsDownload(call: PluginCall) {
+        val path = call.getString("path") ?: run { call.reject("path is required"); return }
+        sendFsRequest(call, "fs.download", JSONObject().put("path", path))
+    }
+
+    private fun handleFsEnvelope(envelope: JSONObject) {
+        val type = envelope.getString("type")
+        val call = pendingFs.remove(envelope.optString("id")) ?: return
+        val payload = envelope.optJSONObject("payload") ?: JSONObject()
+        when (type) {
+            "fs.list.result" -> {
+                val ret = JSObject()
+                ret.put("ok", payload.optBoolean("ok", false))
+                ret.put("path", payload.optString("path", ""))
+                ret.put("entries", org.json.JSONArray(payload.optJSONArray("entries")?.toString() ?: "[]"))
+                if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error"))
+                call.resolve(ret)
+            }
+            "fs.search.result" -> {
+                val ret = JSObject()
+                ret.put("ok", payload.optBoolean("ok", false))
+                ret.put("matches", org.json.JSONArray(payload.optJSONArray("matches")?.toString() ?: "[]"))
+                ret.put("truncated", payload.optBoolean("truncated", false))
+                if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error"))
+                call.resolve(ret)
+            }
+            "fs.open.result", "fs.delete.result" -> {
+                val ret = JSObject()
+                ret.put("ok", payload.optBoolean("ok", false))
+                if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error"))
+                call.resolve(ret)
+            }
+            "fs.download.result" -> {
+                val ret = JSObject()
+                ret.put("ok", payload.optBoolean("ok", false))
+                ret.put("name", payload.optString("name"))
+                ret.put("size", payload.optLong("size", 0))
+                if (!payload.optBoolean("ok", false)) ret.put("error", payload.optString("error"))
+                call.resolve(ret)
+            }
+        }
     }
 
     @PluginMethod
@@ -648,7 +739,7 @@ class LinkSuitePlugin : Plugin() {
         }
         val transferId = UUID.randomUUID().toString()
         pendingOutboundAcks[transferId] = {
-            sendFileChunks(client, transferId, bytes)
+            sendFileChunks(client, transferId, name, bytes)
             val ret = JSObject()
             ret.put("status", "sent")
             ret.put("name", name)
@@ -676,9 +767,13 @@ class LinkSuitePlugin : Plugin() {
         offerAndSendFile(call, name, text.toByteArray(Charsets.UTF_8))
     }
 
-    private fun sendFileChunks(client: PeerClient, transferId: String, bytes: ByteArray) {
+    private fun sendFileChunks(client: PeerClient, transferId: String, name: String, bytes: ByteArray) {
         val chunkSize = 64 * 1024
         var offset = 0
+        if (bytes.isEmpty()) {
+            client.send("file.chunk", JSONObject().put("transferId", transferId).put("data", "").put("final", true))
+            return
+        }
         while (offset < bytes.size) {
             val end = minOf(offset + chunkSize, bytes.size)
             client.send(
@@ -689,6 +784,10 @@ class LinkSuitePlugin : Plugin() {
                     .put("final", end >= bytes.size)
             )
             offset = end
+            notifyListeners("fileProgress", JSObject().apply {
+                put("direction", "send"); put("name", name)
+                put("bytes", offset.toLong()); put("total", bytes.size.toLong())
+            })
         }
     }
 
@@ -702,7 +801,7 @@ class LinkSuitePlugin : Plugin() {
                 val name = payload.getString("name")
                 val transferId = envelope.getString("id")
                 val stream = openDownloadStream(name)
-                incomingTransfers[transferId] = InTransfer(name, stream)
+                incomingTransfers[transferId] = InTransfer(name, stream, payload.optLong("size", 0))
                 client.send("file.ack", JSONObject().put("accepted", true).put("forSend", true), id = transferId)
             }
             "file.chunk" -> {
@@ -711,6 +810,11 @@ class LinkSuitePlugin : Plugin() {
                 val t = incomingTransfers[id] ?: return
                 val bytes = android.util.Base64.decode(payload.getString("data"), android.util.Base64.NO_WRAP)
                 t.stream?.write(bytes)
+                t.received += bytes.size
+                notifyListeners("fileProgress", JSObject().apply {
+                    put("direction", "receive"); put("name", t.name)
+                    put("bytes", t.received); put("total", t.totalSize)
+                })
                 if (payload.getBoolean("final")) {
                     t.stream?.close()
                     incomingTransfers.remove(id)

@@ -243,6 +243,60 @@ def handle(conn):
                 f.flush()
                 print(f"MOCKPC SENT power.result action={action} (not executed - test double)", flush=True)
 
+            elif msg["type"] == "fs.list":
+                path = msg.get("payload", {}).get("path", "")
+                if path == "":
+                    entries = [{"name": "C:\\", "isDir": True, "size": 0, "mtime": 0}]
+                else:
+                    entries = [
+                        {"name": "Documents", "isDir": True, "size": 0, "mtime": 0},
+                        {"name": "mock-report.docx", "isDir": False, "size": 2048, "mtime": 0},
+                    ]
+                resp = {"type": "fs.list.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                        "payload": {"ok": True, "path": path, "entries": entries}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT fs.list.result path={path!r} entries={len(entries)}", flush=True)
+
+            elif msg["type"] == "fs.search":
+                query = msg.get("payload", {}).get("query", "")
+                matches = [{"path": "C:\\Documents\\" + query, "name": query, "isDir": False, "size": 1024}] if query else []
+                resp = {"type": "fs.search.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                        "payload": {"ok": True, "query": query, "matches": matches, "truncated": False}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT fs.search.result query={query!r} matches={len(matches)}", flush=True)
+
+            elif msg["type"] == "fs.open":
+                resp = {"type": "fs.open.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                        "payload": {"ok": True}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT fs.open.result (not executed - test double)", flush=True)
+
+            elif msg["type"] == "fs.delete":
+                resp = {"type": "fs.delete.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                        "payload": {"ok": True}}
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                f.flush()
+                print("MOCKPC SENT fs.delete.result (not executed - test double)", flush=True)
+
+            elif msg["type"] == "fs.download":
+                path = msg.get("payload", {}).get("path", "")
+                name = path.split("\\")[-1].split("/")[-1] or "mock-download.txt"
+                content = b"mock pc file browser download content"
+                ok_resp = {"type": "fs.download.result", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                           "payload": {"ok": True, "name": name, "size": len(content)}}
+                f.write((json.dumps(ok_resp) + "\n").encode("utf-8"))
+                offer = {"type": "file.offer", "id": msg.get("id"), "ts": int(time.time() * 1000),
+                         "payload": {"name": name, "size": len(content)}}
+                f.write((json.dumps(offer) + "\n").encode("utf-8"))
+                chunk = {"type": "file.chunk", "id": str(uuid.uuid4()), "ts": int(time.time() * 1000),
+                         "payload": {"transferId": msg.get("id"), "data": base64.b64encode(content).decode("ascii"), "final": True}}
+                f.write((json.dumps(chunk) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT fs.download.result + file.offer/chunk for {path!r}", flush=True)
+
             elif msg["type"] == "media.control":
                 action = msg.get("payload", {}).get("action")
                 ok = action in ("volumeUp", "volumeDown", "mute", "playPause", "next", "previous")

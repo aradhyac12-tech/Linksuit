@@ -434,6 +434,62 @@ def main():
         sys.exit(1)
     print("MEDIA CONTROL ROUND TRIP CONFIRMED", flush=True)
 
+    # 17. PC file browser: list, search, open, delete, and pull a file (which
+    # arrives through the same file.offer/file.chunk path already proven above).
+    list_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.fsList({path:''}).then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    list_value = list_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(list_value, str) or '"ok":true' not in list_value.replace(" ", ""):
+        print(f"FAILED: fs.list round trip did not match: {list_resp!r}", flush=True)
+        sys.exit(1)
+    print("FILE BROWSER: LIST CONFIRMED", flush=True)
+
+    search_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.fsSearch({root:'',query:'mock-report.docx'})"
+        ".then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    search_value = search_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(search_value, str) or '"ok":true' not in search_value.replace(" ", ""):
+        print(f"FAILED: fs.search round trip did not match: {search_resp!r}", flush=True)
+        sys.exit(1)
+    print("FILE BROWSER: SEARCH CONFIRMED", flush=True)
+
+    open_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.fsOpen({path:'C\\\\mock-report.docx'})"
+        ".then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    open_value = open_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(open_value, str) or '"ok":true' not in open_value.replace(" ", ""):
+        print(f"FAILED: fs.open round trip did not match: {open_resp!r}", flush=True)
+        sys.exit(1)
+    print("FILE BROWSER: OPEN CONFIRMED", flush=True)
+
+    delete_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.fsDelete({path:'C\\\\mock-report.docx'})"
+        ".then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    delete_value = delete_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(delete_value, str) or '"ok":true' not in delete_value.replace(" ", ""):
+        print(f"FAILED: fs.delete round trip did not match: {delete_resp!r}", flush=True)
+        sys.exit(1)
+    print("FILE BROWSER: DELETE CONFIRMED", flush=True)
+
+    download_resp = eval_js(
+        "Capacitor.Plugins.LinkSuite.fsDownload({path:'C\\\\mock-report.docx'})"
+        ".then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    download_value = download_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(download_value, str) or '"ok":true' not in download_value.replace(" ", ""):
+        print(f"FAILED: fs.download round trip did not match: {download_resp!r}", flush=True)
+        sys.exit(1)
+    print("FILE BROWSER: DOWNLOAD (PULL) REQUEST CONFIRMED", flush=True)
+
 
 if __name__ == "__main__":
     main()

@@ -67,9 +67,27 @@
 
     <section class="card">
       <h2>Files</h2>
-      <p class="hint">Send a file to the PC. Files the PC sends are saved to Download/LinkSuite on this phone.</p>
+      <p class="hint">Send a file to the PC. Files the PC sends (or that you pull from the browser below) are saved to Download/LinkSuite on this phone.</p>
       <button id="sendFileBtn">Send file to PC</button>
+      <div id="fileProgressWrap" class="hidden">
+        <div class="progress-track"><div id="fileProgressBar" class="progress-fill"></div></div>
+        <p class="hint" id="fileProgressText"></p>
+      </div>
       <div id="filesReceived"></div>
+    </section>
+
+    <section class="card">
+      <h2>Browse PC files</h2>
+      <p class="hint">Browse, search, open, delete, or pull files from the PC.</p>
+      <div class="row">
+        <button id="fsUpBtn" class="secondary">⬆ Up</button>
+        <button id="fsHomeBtn" class="secondary">Drives</button>
+      </div>
+      <p class="hint" id="fsCurrentPath" style="word-break:break-all"></p>
+      <label>Search (current drive)<input id="fsSearchInput" type="text" placeholder="report.docx" autocapitalize="off" autocorrect="off" /></label>
+      <button id="fsSearchBtn" class="secondary">Search</button>
+      <div id="fsList"></div>
+      <p class="hint" id="fsStatus"></p>
     </section>
 
     <section class="card">

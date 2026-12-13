@@ -47,6 +47,7 @@ document.addEventListener("DOMContentLoaded", function () {
       connectionHint.textContent = "";
       connectedPanel.classList.remove("hidden");
       loadBrightness();
+      if (!fsPath && fsList.children.length === 0) fsNavigate("");
     } else if (state === "revoked") {
       setBadge("Pair again", "badge-unpaired");
       connectionHint.textContent = "The PC no longer recognizes this phone (it was removed there, or LinkSuite's data was reset). Forget the pairing and scan the QR code again.";
@@ -197,6 +198,119 @@ document.addEventListener("DOMContentLoaded", function () {
     p.textContent = "Received: " + data.name;
     filesReceived.prepend(p);
     logLine("Received file from PC: " + data.name);
+    fileProgressWrap.classList.add("hidden");
+  });
+
+  var fileProgressWrap = document.getElementById("fileProgressWrap");
+  var fileProgressBar = document.getElementById("fileProgressBar");
+  var fileProgressText = document.getElementById("fileProgressText");
+  LinkSuite.addListener("fileProgress", function (data) {
+    fileProgressWrap.classList.remove("hidden");
+    var pct = data.total > 0 ? Math.min(100, Math.round((data.bytes / data.total) * 100)) : 0;
+    fileProgressBar.style.width = pct + "%";
+    var verb = data.direction === "send" ? "Sending" : "Receiving";
+    fileProgressText.textContent = verb + " " + data.name + ": " + pct + "% (" +
+      (data.bytes / 1024).toFixed(0) + " KB" + (data.total > 0 ? " / " + (data.total / 1024).toFixed(0) + " KB" : "") + ")";
+  });
+
+  // ---- PC file browser ----
+  var fsCurrentPath = document.getElementById("fsCurrentPath");
+  var fsList = document.getElementById("fsList");
+  var fsStatus = document.getElementById("fsStatus");
+  var fsPath = ""; // "" means "drives" (top level)
+
+  function fsRenderEntries(entries) {
+    fsList.innerHTML = "";
+    if (!entries.length) {
+      fsList.innerHTML = '<p class="hint">Empty.</p>';
+      return;
+    }
+    entries.forEach(function (e) {
+      var row = document.createElement("div");
+      row.className = "fs-entry";
+      var nameSpan = document.createElement("span");
+      nameSpan.className = "fs-name";
+      nameSpan.textContent = (e.isDir ? "📁 " : "📄 ") + e.name;
+      var sizeSpan = document.createElement("span");
+      sizeSpan.className = "fs-size";
+      sizeSpan.textContent = e.isDir ? "" : (e.size / 1024).toFixed(0) + " KB";
+      row.appendChild(nameSpan);
+      row.appendChild(sizeSpan);
+
+      var fullPath = e.path || (fsPath ? (fsPath.replace(/[\\/]+$/, "") + "\\" + e.name) : e.name);
+
+      if (e.isDir) {
+        nameSpan.addEventListener("click", function () { fsNavigate(fullPath); });
+      } else {
+        nameSpan.addEventListener("click", function () { fsDownload(fullPath); });
+        var dlBtn = document.createElement("button");
+        dlBtn.className = "secondary";
+        dlBtn.textContent = "⬇";
+        dlBtn.addEventListener("click", function () { fsDownload(fullPath); });
+        row.appendChild(dlBtn);
+      }
+
+      var openBtn = document.createElement("button");
+      openBtn.className = "secondary";
+      openBtn.textContent = "Open";
+      openBtn.addEventListener("click", function () {
+        fsStatus.textContent = "Opening on PC...";
+        LinkSuite.fsOpen({ path: fullPath }).then(function (res) {
+          fsStatus.textContent = res.ok ? "Opened on PC." : (res.error || "Couldn't open that.");
+        }).catch(function (err) { fsStatus.textContent = "Failed: " + (err.message || err); });
+      });
+      row.appendChild(openBtn);
+
+      var delBtn = document.createElement("button");
+      delBtn.className = "danger";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", function () {
+        if (!window.confirm("Delete \"" + e.name + "\" on the PC? (Goes to its Recycle Bin.)")) return;
+        LinkSuite.fsDelete({ path: fullPath }).then(function (res) {
+          if (res.ok) { fsStatus.textContent = "Deleted."; fsNavigate(fsPath); }
+          else fsStatus.textContent = res.error || "Couldn't delete that.";
+        }).catch(function (err) { fsStatus.textContent = "Failed: " + (err.message || err); });
+      });
+      row.appendChild(delBtn);
+
+      fsList.appendChild(row);
+    });
+  }
+
+  function fsNavigate(path) {
+    fsStatus.textContent = "Loading...";
+    LinkSuite.fsList({ path: path }).then(function (res) {
+      if (!res.ok) { fsStatus.textContent = res.error || "Couldn't list that folder."; return; }
+      fsPath = res.path;
+      fsCurrentPath.textContent = fsPath || "Drives";
+      fsStatus.textContent = "";
+      fsRenderEntries(res.entries);
+    }).catch(function (err) { fsStatus.textContent = "Failed: " + (err.message || err); });
+  }
+
+  function fsDownload(path) {
+    fsStatus.textContent = "Requesting " + path + "...";
+    LinkSuite.fsDownload({ path: path }).then(function (res) {
+      fsStatus.textContent = res.ok ? "Downloading " + res.name + "..." : (res.error || "Couldn't download that.");
+    }).catch(function (err) { fsStatus.textContent = "Failed: " + (err.message || err); });
+  }
+
+  document.getElementById("fsUpBtn").addEventListener("click", function () {
+    if (!fsPath) return;
+    var trimmed = fsPath.replace(/[\\/]+$/, "");
+    var idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+    fsNavigate(idx > 0 ? trimmed.substring(0, idx) : "");
+  });
+  document.getElementById("fsHomeBtn").addEventListener("click", function () { fsNavigate(""); });
+  document.getElementById("fsSearchBtn").addEventListener("click", function () {
+    var query = document.getElementById("fsSearchInput").value.trim();
+    if (!query) return;
+    fsStatus.textContent = "Searching...";
+    LinkSuite.fsSearch({ root: fsPath, query: query }).then(function (res) {
+      if (!res.ok) { fsStatus.textContent = res.error || "Search failed."; return; }
+      fsStatus.textContent = res.truncated ? "Showing first " + res.matches.length + " matches (more exist)." : res.matches.length + " match(es).";
+      fsRenderEntries(res.matches);
+    }).catch(function (err) { fsStatus.textContent = "Failed: " + (err.message || err); });
   });
 
   // ---- Screenshot ----
