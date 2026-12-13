@@ -384,6 +384,28 @@ def main():
 
     # 15. Remote terminal: send a command, confirm the mock PC's echoed
     # reply comes back through the real plugin round trip.
+    #
+    # completeScanAndPair() (just used above) resolves "paired-and-connected"
+    # as soon as pairing succeeds, but the actual PeerClient.connect() it
+    # kicks off is async - liveClient() guards every subsequent call and
+    # rejects with "Not connected" until the socket is actually up. A real
+    # user sees this as the "Connecting..." badge (driven by the
+    # connectionState event in www/app.js) and the UI doesn't offer terminal
+    # access until it clears; this script has no such gate, so it polls
+    # getConnectionState() itself instead of firing the RPC blind.
+    for _ in range(20):
+        state_resp = eval_js(
+            "Capacitor.Plugins.LinkSuite.getConnectionState().then(r => JSON.stringify(r))",
+            await_promise=True,
+        )
+        state_value = state_resp.get("result", {}).get("result", {}).get("value", "")
+        if '"connected"' in state_value:
+            break
+        time.sleep(0.5)
+    else:
+        print(f"FAILED: never reached connected state after scan-and-pair: {state_value!r}", flush=True)
+        sys.exit(1)
+
     term_resp = eval_js(
         "Capacitor.Plugins.LinkSuite.runTerminalCommand({command:'whoami'})"
         ".then(r => JSON.stringify(r))",
@@ -391,6 +413,9 @@ def main():
     )
     print("TERMINAL RESULT:", json.dumps(term_resp), flush=True)
     term_value = term_resp.get("result", {}).get("result", {}).get("value", "")
+    if not isinstance(term_value, str):
+        print(f"FAILED: terminal command round trip did not return a string result: {term_resp!r}", flush=True)
+        sys.exit(1)
     if '"output":"mock-ran: whoami"' not in term_value.replace("  ", " ") or '"exitCode":0' not in term_value:
         print(f"FAILED: terminal command round trip did not match: {term_value!r}", flush=True)
         sys.exit(1)
