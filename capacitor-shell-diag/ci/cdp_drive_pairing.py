@@ -555,8 +555,11 @@ def main():
         sys.exit(1)
     print("CONNECTION NOTIFICATION SURVIVED FORCE-STOP CONFIRMED", flush=True)
 
+    # No package filter: with one, dumpsys activity services has been observed to come back empty
+    # right after a force-stop/relaunch even while the service (and its notification, just
+    # confirmed above) is genuinely still alive - the unfiltered dump reliably lists it by class name.
     services_dump = subprocess.run(
-        ["adb", "shell", "dumpsys", "activity", "services", PACKAGE],
+        ["adb", "shell", "dumpsys", "activity", "services"],
         capture_output=True, text=True
     ).stdout
     if "LinkSuiteConnectionService" not in services_dump:
