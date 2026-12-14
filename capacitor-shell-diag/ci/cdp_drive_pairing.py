@@ -350,6 +350,12 @@ def main():
         "for (var i=0;i<btns.length;i++) if (btns[i].textContent==='Media') { btns[i].click(); return true; }"
         "return false;})()"
     )
+    time.sleep(1)  # let the layout settle (off-tab -> visible) before measuring getBoundingClientRect()
+    rect_check = eval_js(
+        "(function(){var el=document.getElementById('pcScreenImage');"
+        "var r=el.getBoundingClientRect(); return JSON.stringify({w:r.width,h:r.height});})()"
+    )
+    print("pcScreenImage rect after tab switch:", rect_check, flush=True)
     click_resp = eval_js(
         "(function(){var el=document.getElementById('pcScreenImage');"
         "var r=el.getBoundingClientRect();"
