@@ -98,11 +98,15 @@ class LinkSuitePlugin : Plugin() {
 
     override fun handleOnResume() {
         super.handleOnResume()
-        registerClipboardAutoSync()
+        try { registerClipboardAutoSync() } catch (e: Exception) {
+            android.util.Log.w("LinkSuiteClipboard", "Couldn't register auto-sync listener: ${e.message}", e)
+        }
     }
 
     override fun handleOnPause() {
-        unregisterClipboardAutoSync()
+        try { unregisterClipboardAutoSync() } catch (e: Exception) {
+            android.util.Log.w("LinkSuiteClipboard", "Couldn't unregister auto-sync listener: ${e.message}", e)
+        }
         super.handleOnPause()
     }
 
@@ -110,10 +114,22 @@ class LinkSuitePlugin : Plugin() {
         if (clipListener != null) return
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val listener = ClipboardManager.OnPrimaryClipChangedListener {
-            val text = readLocalClipboard() ?: return@OnPrimaryClipChangedListener
-            if (text == suppressNextClipboardPush) { suppressNextClipboardPush = null; return@OnPrimaryClipChangedListener }
-            val client = liveClient() ?: return@OnPrimaryClipChangedListener
-            client.send("clipboard.push", JSONObject().put("text", text))
+            // This fires on whatever thread Android's clipboard IPC callback lands on, which isn't
+            // documented as guaranteed to be the main thread - hop there explicitly before touching
+            // anything (readLocalClipboard() ends up calling into ClipData/ContentResolver, which can
+            // require a Looper), and wrap the body in try/catch so a problem here is a logged miss, not
+            // a killed app: an external system callback should never be able to take the whole process
+            // down with it.
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                try {
+                    val text = readLocalClipboard() ?: return@post
+                    if (text == suppressNextClipboardPush) { suppressNextClipboardPush = null; return@post }
+                    val client = liveClient() ?: return@post
+                    client.send("clipboard.push", JSONObject().put("text", text))
+                } catch (e: Exception) {
+                    android.util.Log.w("LinkSuiteClipboard", "Auto-sync listener failed: ${e.message}", e)
+                }
+            }
         }
         clipboard.addPrimaryClipChangedListener(listener)
         clipListener = listener

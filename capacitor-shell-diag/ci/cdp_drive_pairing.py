@@ -106,9 +106,19 @@ def attach_devtools():
             try:
                 subprocess.run(["adb", "logcat", "-d"], stdout=open("ci/crash-logcat.txt", "w"), timeout=15)
                 with open("ci/crash-logcat.txt", "r", errors="replace") as fh:
-                    tail = fh.read()[-8000:]
-                print("---- logcat tail around the crash ----", flush=True)
-                print(tail, flush=True)
+                    full = fh.read()
+                # Grep for the lines that actually explain a crash/kill, wherever in the buffer they
+                # are, instead of trusting that the tail alone captured them - a long buffer can push
+                # the real cause (an exception, a Log.w from our own code, an OOM/lowmemorykiller
+                # message) well before the last few KB this previously only looked at.
+                import re
+                hits = [ln for ln in full.splitlines() if re.search(
+                    r"FATAL|AndroidRuntime|LinkSuiteClipboard|lowmemorykiller|Low on memory|"
+                    r"ActivityManager: Killing|signal 9|ANR in|Reason: |com\.linksuite", ln)]
+                print("---- logcat lines matching crash/kill patterns ----", flush=True)
+                print("\n".join(hits[-200:]) or "(no matching lines found)", flush=True)
+                print("---- logcat tail (last 4000 chars) ----", flush=True)
+                print(full[-4000:], flush=True)
             except Exception as logcat_err:
                 print(f"(couldn't capture logcat: {logcat_err})", flush=True)
             raise
