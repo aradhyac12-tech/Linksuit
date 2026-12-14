@@ -192,6 +192,28 @@ def main():
         sys.exit(1)
     print("CLIPBOARD ROUND TRIP (PC -> phone) CONFIRMED IN UI", flush=True)
 
+    # 4b. Automatic clipboard sync (phone -> PC): unlike the manual pushClipboard() call tested above,
+    # this sets the clipboard the same way any external app's "Copy" action would and checks the PC
+    # receives it *without* pushClipboard() ever being called - proving the new foreground
+    # OnPrimaryClipChangedListener (registered in handleOnResume()) actually auto-forwards a real
+    # clipboard change, not just a user-initiated push.
+    eval_js(
+        "Capacitor.Plugins.LinkSuite.debugSetClipboard({text:'auto-sync-from-ci-test'})"
+        ".then(()=> 'clipboard-set-via-debug-helper')",
+        await_promise=True,
+    )
+    auto_synced = False
+    for _ in range(10):
+        time.sleep(0.5)
+        with open("ci/mockpc.log", "r", errors="replace") as fh:
+            if "auto-sync-from-ci-test" in fh.read():
+                auto_synced = True
+                break
+    if not auto_synced:
+        print("FAILED: clipboard change was never auto-forwarded to the PC without an explicit pushClipboard() call", flush=True)
+        sys.exit(1)
+    print("AUTOMATIC CLIPBOARD SYNC (phone -> PC, no manual push needed) CONFIRMED", flush=True)
+
     # 5. Screenshot request/result round trip.
     screenshot_resp = eval_js(
         "Capacitor.Plugins.LinkSuite.requestScreenshot().then(r => JSON.stringify(r))",

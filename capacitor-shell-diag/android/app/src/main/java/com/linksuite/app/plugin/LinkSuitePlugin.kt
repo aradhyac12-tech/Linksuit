@@ -81,7 +81,48 @@ class LinkSuitePlugin : Plugin() {
 
     override fun handleOnDestroy() {
         nowPlayingNotifierInstance?.release()
+        unregisterClipboardAutoSync()
         super.handleOnDestroy()
+    }
+
+    // Automatic clipboard sync, phone -> PC (PC -> phone was already automatic: UiHost.cs's
+    // AddClipboardFormatListener broadcasts every PC clipboard change unprompted). Only listens while
+    // the app is in the foreground - Android 10+ blocks clipboard reads from a background/unfocused
+    // app outright, so there is no reliable way to do this while LinkSuite Companion isn't the
+    // foreground app; this matches the restriction readLocalClipboard()'s own comment already notes.
+    private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
+    // Set just before setLocalClipboard() applies an incoming PC push, so the listener above doesn't
+    // immediately echo that exact text straight back to the PC as if the user had copied it - the
+    // same "remember what I just set, skip once" guard UiHost.cs's _suppressText already uses PC-side.
+    private var suppressNextClipboardPush: String? = null
+
+    override fun handleOnResume() {
+        super.handleOnResume()
+        registerClipboardAutoSync()
+    }
+
+    override fun handleOnPause() {
+        unregisterClipboardAutoSync()
+        super.handleOnPause()
+    }
+
+    private fun registerClipboardAutoSync() {
+        if (clipListener != null) return
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            val text = readLocalClipboard() ?: return@OnPrimaryClipChangedListener
+            if (text == suppressNextClipboardPush) { suppressNextClipboardPush = null; return@OnPrimaryClipChangedListener }
+            val client = liveClient() ?: return@OnPrimaryClipChangedListener
+            client.send("clipboard.push", JSONObject().put("text", text))
+        }
+        clipboard.addPrimaryClipChangedListener(listener)
+        clipListener = listener
+    }
+
+    private fun unregisterClipboardAutoSync() {
+        val listener = clipListener ?: return
+        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).removePrimaryClipChangedListener(listener)
+        clipListener = null
     }
 
     // Android 13+ (API 33) made notifications a dangerous/runtime permission; without it,
@@ -424,6 +465,7 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("clipboard") { envelope ->
             if (envelope.getString("type") == "clipboard.push") {
                 val text = envelope.getJSONObject("payload").optString("text", "")
+                suppressNextClipboardPush = text
                 setLocalClipboard(text)
                 val data = JSObject()
                 data.put("text", text)
