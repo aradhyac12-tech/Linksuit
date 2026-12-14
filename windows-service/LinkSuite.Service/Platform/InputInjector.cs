@@ -82,7 +82,7 @@ internal static class InputInjector
 
         // normalizedX/Y are given relative to the *primary* display (what the screen-share frame
         // shows), so convert to a virtual-desktop-relative fraction before scaling to 0..65535.
-        var primary = System.Drawing.Screen.PrimaryScreen?.Bounds
+        var primary = Screen.PrimaryScreen?.Bounds
             ?? new System.Drawing.Rectangle(0, 0, vWidth, vHeight);
         var absX = primary.Left + normalizedX * primary.Width;
         var absY = primary.Top + normalizedY * primary.Height;
