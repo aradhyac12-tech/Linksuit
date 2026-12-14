@@ -46,6 +46,15 @@
       <label for="brightnessSlider">Brightness: <strong id="brightnessValue">--</strong>%</label>
       <input id="brightnessSlider" type="range" min="0" max="100" step="1" value="50" disabled />
       <p class="hint" id="brightnessStatus"></p>
+      <label for="volumeSlider">Volume: <strong id="volumeValue">--</strong>%</label>
+      <input id="volumeSlider" type="range" min="0" max="100" step="1" value="50" disabled />
+      <button id="muteBtn" class="secondary" data-media="mute">Mute</button>
+      <div class="row">
+        <button id="mediaPrevBtn" class="secondary" data-media="previous">Prev</button>
+        <button id="mediaPlayPauseBtn" class="secondary" data-media="playPause">Play / Pause</button>
+        <button id="mediaNextBtn" class="secondary" data-media="next">Next</button>
+      </div>
+      <p class="hint" id="mediaStatus"></p>
       <div class="power-grid">
         <button id="lockBtn" class="secondary" data-power="lock">Lock PC</button>
         <button id="sleepBtn" class="secondary" data-power="sleep">Sleep</button>
@@ -161,16 +170,8 @@
         <p class="now-playing-title" id="nowPlayingTitle"></p>
         <p class="now-playing-artist" id="nowPlayingArtist"></p>
       </div>
-      <div class="row">
-        <button id="mediaPrevBtn" class="secondary" data-media="previous">Prev</button>
-        <button id="mediaPlayPauseBtn" class="secondary" data-media="playPause">Play / Pause</button>
-        <button id="mediaNextBtn" class="secondary" data-media="next">Next</button>
-      </div>
-      <label for="volumeSlider">Volume: <strong id="volumeValue">--</strong>%</label>
-      <input id="volumeSlider" type="range" min="0" max="100" step="1" value="50" disabled />
-      <button id="muteBtn" class="secondary" data-media="mute">Mute</button>
+      <p class="hint">Volume and playback controls (Play/Pause/Next/Prev, volume, mute) have moved to the Home tab, below the brightness slider.</p>
       <button id="enableNotificationsBtn" class="secondary hidden">Enable notifications</button>
-      <p class="hint" id="mediaStatus"></p>
     </section>
 
     <section class="card">
