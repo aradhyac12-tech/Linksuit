@@ -3,7 +3,8 @@
   var tabs = ["Home", "Share", "Media", "Stats", "Tools", "Logs"];
   var byTitle = { "Clipboard sync": "Share", "Files": "Share", "Browse PC files": "Share", "PC screenshot": "Share",
     "PC webcam": "Media", "PC microphone": "Media", "Media controls": "Media",
-    "Share this phone's screen": "Media", "PC system stats": "Stats",
+    "Share this phone's screen": "Media", "Watch PC's screen": "Media", "Remote mouse & keyboard": "Media",
+    "PC system stats": "Stats",
     "PC apps": "Tools", "PC services": "Tools",
     "Terminal": "Tools", "Connection diagnostic": "Tools" };
 

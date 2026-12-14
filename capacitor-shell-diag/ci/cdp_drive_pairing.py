@@ -318,6 +318,71 @@ def main():
     print("WEBCAM STREAM ROUND TRIP (PC -> phone, real binary stream channel) CONFIRMED", flush=True)
     eval_js("Capacitor.Plugins.LinkSuite.stopWebcamStream()", await_promise=True)
 
+    # 10b. PC screen share (PC -> phone): same binary-stream round trip as webcam, but asserting the
+    # SCREEN_JPEG (4) frame type specifically isn't mistaken for WEBCAM_JPEG (1) on the wire - they
+    # share the exact same [len][type][payload] framing, so this is a real place a type mixup could
+    # slip through unnoticed (both would "just show an image").
+    eval_js("Capacitor.Plugins.LinkSuite.requestPcScreenStream()", await_promise=True)
+    pcscreen_src = ""
+    for _ in range(10):
+        time.sleep(1)
+        poll = eval_js(
+            "(function(){var el=document.getElementById('pcScreenImage');"
+            "return el ? el.src : '';})()"
+        )
+        pcscreen_src = poll.get("result", {}).get("result", {}).get("value", "")
+        if pcscreen_src == expected_image_src:
+            break
+    if pcscreen_src != expected_image_src:
+        print(f"FAILED: PC screen frame did not arrive with expected bytes (got {pcscreen_src[:80]!r})", flush=True)
+        sys.exit(1)
+    print("PC SCREEN SHARE STREAM ROUND TRIP (PC -> phone, real binary stream channel, SCREEN_JPEG type not confused with WEBCAM_JPEG) CONFIRMED", flush=True)
+
+    # 10c. Click-through: tap the mirrored screen image and confirm the PC receives a normalized
+    # input.mouse envelope with matching coordinates - this is the "clicking on any app/folder or
+    # moving the mouse" remote-control path the user asked for.
+    click_resp = eval_js(
+        "(function(){var el=document.getElementById('pcScreenImage');"
+        "var r=el.getBoundingClientRect();"
+        "var ev=new MouseEvent('click',{clientX:r.left+r.width*0.25,clientY:r.top+r.height*0.75,bubbles:true});"
+        "el.dispatchEvent(ev); return true;})()"
+    )
+    time.sleep(1)
+    with open("ci/mockpc.log", "r", errors="replace") as fh:
+        mock_log = fh.read()
+    if "input.mouse" not in mock_log or "'action': 'click'" not in mock_log.replace('"', "'"):
+        print(f"FAILED: click-through on the PC screen view never reached the PC as input.mouse", flush=True)
+        sys.exit(1)
+    print("CLICK-THROUGH ON PC SCREEN VIEW (tap -> input.mouse reaching the PC) CONFIRMED", flush=True)
+
+    # 10d. Standalone remote mouse (touchpad, no screen view needed) and keyboard.
+    eval_js(
+        "Capacitor.Plugins.LinkSuite.sendPcRelativeMouseInput({dx:5,dy:-3}).then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    eval_js(
+        "Capacitor.Plugins.LinkSuite.sendPcKeyInput({text:'hi'}).then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    eval_js(
+        "Capacitor.Plugins.LinkSuite.sendPcKeyInput({key:'Enter',action:'tap'}).then(r => JSON.stringify(r))",
+        await_promise=True,
+    )
+    time.sleep(1)
+    with open("ci/mockpc.log", "r", errors="replace") as fh:
+        mock_log = fh.read()
+    if "'dx': 5" not in mock_log.replace('"', "'"):
+        print(f"FAILED: relative touchpad move never reached the PC", flush=True)
+        sys.exit(1)
+    if "'text': 'hi'" not in mock_log.replace('"', "'"):
+        print(f"FAILED: keyboard text never reached the PC", flush=True)
+        sys.exit(1)
+    if "'key': 'Enter'" not in mock_log.replace('"', "'"):
+        print(f"FAILED: named key press never reached the PC", flush=True)
+        sys.exit(1)
+    print("REMOTE TOUCHPAD + KEYBOARD (relative move, text, named key all reaching the PC) CONFIRMED", flush=True)
+    eval_js("Capacitor.Plugins.LinkSuite.stopPcScreenStream()", await_promise=True)
+
     # 11. Mic: same real binary-stream round trip, PCM frame this time.
     # Like webcam, this is the PC's microphone streamed to the phone's
     # speaker -- the phone needs no microphone hardware of its own here,

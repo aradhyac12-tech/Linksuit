@@ -444,6 +444,8 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("apps") { envelope -> handleAppsOrServicesEnvelope(envelope) }
         client.onMessage("services") { envelope -> handleAppsOrServicesEnvelope(envelope) }
         client.onMessage("display") { envelope -> handleDisplayEnvelope(envelope) }
+        client.onMessage("pcscreen") { envelope -> handlePcScreenEnvelope(peer, envelope) }
+        client.onMessage("input") { envelope -> handleInputEnvelope(envelope) }
         val wasAlreadyConnected = client.isConnected
         client.connect() // no-op if client.isRunning already - avoids racing a second reconnect loop
         peerClient = client
@@ -1005,6 +1007,7 @@ class LinkSuitePlugin : Plugin() {
     fun disconnect(call: PluginCall) {
         stopWebcamInternal()
         stopMicInternal()
+        stopPcScreenInternal()
         callStateReporter?.stop()
         callStateReporter = null
         pendingMeetingCall = null
@@ -1397,6 +1400,130 @@ class LinkSuitePlugin : Plugin() {
                 error.put("message", envelope.getJSONObject("payload").optString("message"))
                 notifyListeners("webcamError", error)
             }
+        }
+    }
+
+    // ---- PC screen viewer (watch the PC's own display - the reverse of screenshare.*, which sends
+    // this phone's screen the other way). Mirrors the webcam viewer above exactly. ----
+
+    private var pcScreenStreamClient: StreamClient? = null
+
+    @PluginMethod
+    fun requestPcScreenStream(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) { call.reject("Not connected"); return }
+        stopPcScreenInternal() // one screen-share stream at a time
+        client.send("pcscreen.start", JSONObject().put("inline", true))
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun stopPcScreenStream(call: PluginCall) {
+        stopPcScreenInternal()
+        peerClient?.send("pcscreen.stop", JSONObject())
+        call.resolve()
+    }
+
+    private fun stopPcScreenInternal() {
+        pcScreenStreamClient?.stop()
+        pcScreenStreamClient = null
+    }
+
+    /**
+     * Click-through / remote mouse control: x,y are normalized (0..1) against the last "pcscreen.size"
+     * the PC reported, so the phone doesn't need to know the PC's real pixel dimensions itself - it
+     * just reports where on the mirrored image it was tapped/dragged.
+     */
+    @PluginMethod
+    fun sendPcMouseInput(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) { call.reject("Not connected"); return }
+        val payload = JSONObject()
+            .put("x", call.getDouble("x") ?: 0.0)
+            .put("y", call.getDouble("y") ?: 0.0)
+            .put("action", call.getString("action") ?: "click")
+        call.getString("button")?.let { payload.put("button", it) }
+        client.send("input.mouse", payload)
+        call.resolve()
+    }
+
+    /** Touchpad-style relative move (+ optional click), for standalone mouse control with no screen-share view visible. */
+    @PluginMethod
+    fun sendPcRelativeMouseInput(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) { call.reject("Not connected"); return }
+        val payload = JSONObject()
+            .put("dx", call.getInt("dx") ?: 0)
+            .put("dy", call.getInt("dy") ?: 0)
+            .put("action", call.getString("action") ?: "move")
+        call.getString("button")?.let { payload.put("button", it) }
+        client.send("input.mouse", payload)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun sendPcScrollInput(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) { call.reject("Not connected"); return }
+        client.send("input.scroll", JSONObject().put("deltaLines", call.getInt("deltaLines") ?: 0))
+        call.resolve()
+    }
+
+    /** text -> literal characters typed; key -> a named key (Enter, Backspace, arrows, ...). */
+    @PluginMethod
+    fun sendPcKeyInput(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) { call.reject("Not connected"); return }
+        val payload = JSONObject()
+        call.getString("text")?.let { payload.put("text", it) }
+        call.getString("key")?.let { payload.put("key", it) }
+        payload.put("action", call.getString("action") ?: "tap")
+        client.send("input.key", payload)
+        call.resolve()
+    }
+
+    private fun handlePcScreenEnvelope(peer: PairedPeer, envelope: JSONObject) {
+        when (envelope.getString("type")) {
+            "pcscreen.frame" -> {
+                val frame = JSObject()
+                frame.put("data", envelope.getJSONObject("payload").getString("data"))
+                notifyListeners("pcScreenFrame", frame)
+            }
+            "pcscreen.stream.info" -> {
+                val payload = envelope.getJSONObject("payload")
+                val port = payload.getInt("port")
+                val token = payload.getString("token")
+                pcScreenStreamClient = StreamClient(
+                    host = peer.host, port = port, token = token,
+                    expectedFingerprint = peer.certFingerprint
+                ) { type, data ->
+                    if (type == StreamFrameType.SCREEN_JPEG) {
+                        val frame = JSObject()
+                        frame.put("data", android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP))
+                        notifyListeners("pcScreenFrame", frame)
+                    }
+                }.also { it.start() }
+            }
+            "pcscreen.size" -> {
+                val payload = envelope.getJSONObject("payload")
+                val size = JSObject()
+                size.put("width", payload.getInt("width"))
+                size.put("height", payload.getInt("height"))
+                notifyListeners("pcScreenSize", size)
+            }
+            "pcscreen.error" -> {
+                val error = JSObject()
+                error.put("message", envelope.getJSONObject("payload").optString("message"))
+                notifyListeners("pcScreenError", error)
+            }
+        }
+    }
+
+    private fun handleInputEnvelope(envelope: JSONObject) {
+        if (envelope.getString("type") == "input.error") {
+            val error = JSObject()
+            error.put("message", envelope.getJSONObject("payload").optString("message"))
+            notifyListeners("pcInputError", error)
         }
     }
 

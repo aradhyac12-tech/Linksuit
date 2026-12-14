@@ -159,8 +159,58 @@
         <button id="webcamStopBtn" class="secondary hidden">Stop</button>
       </div>
       <div id="webcamResult" class="hidden">
-        <img id="webcamImage" alt="PC webcam feed" />
+        <div class="media-view-wrap">
+          <img id="webcamImage" alt="PC webcam feed" />
+        </div>
+        <div class="media-view-controls">
+          <button id="webcamFullscreenBtn" class="secondary">Fullscreen</button>
+          <button id="webcamPopupBtn" class="secondary">Pop out</button>
+        </div>
       </div>
+    </section>
+
+    <section class="card">
+      <h2>Watch PC's screen</h2>
+      <p class="hint">Mirrors the PC's display. Tap/drag on the image to move and click the PC's real mouse cursor there.</p>
+      <div class="row">
+        <button id="pcScreenBtn">Watch</button>
+        <button id="pcScreenStopBtn" class="secondary hidden">Stop</button>
+      </div>
+      <div id="pcScreenResult" class="hidden">
+        <div class="media-view-wrap">
+          <img id="pcScreenImage" alt="PC screen" />
+        </div>
+        <div class="media-view-controls">
+          <button id="pcScreenFullscreenBtn" class="secondary">Fullscreen</button>
+          <button id="pcScreenPopupBtn" class="secondary">Pop out</button>
+        </div>
+      </div>
+      <p class="hint" id="pcScreenStatus"></p>
+    </section>
+
+    <section class="card">
+      <h2>Remote mouse &amp; keyboard</h2>
+      <p class="hint">Works even without the PC screen open above - drag the pad to move the PC's cursor.</p>
+      <div class="touchpad" id="touchpad"></div>
+      <div class="row" style="margin-top:8px;">
+        <button id="padLeftClickBtn" class="secondary">Left click</button>
+        <button id="padRightClickBtn" class="secondary">Right click</button>
+      </div>
+      <label for="keyboardText">Type on the PC<input id="keyboardText" type="text" placeholder="Type here and press Send" autocapitalize="off" autocorrect="off" /></label>
+      <button id="keyboardSendBtn" class="secondary">Send text</button>
+      <div class="keypad-row">
+        <button class="secondary" data-key="Enter">Enter</button>
+        <button class="secondary" data-key="Backspace">Backspace</button>
+        <button class="secondary" data-key="Tab">Tab</button>
+        <button class="secondary" data-key="Escape">Esc</button>
+      </div>
+      <div class="keypad-row">
+        <button class="secondary" data-key="ArrowUp">&#8593;</button>
+        <button class="secondary" data-key="ArrowLeft">&#8592;</button>
+        <button class="secondary" data-key="ArrowDown">&#8595;</button>
+        <button class="secondary" data-key="ArrowRight">&#8594;</button>
+      </div>
+      <p class="hint" id="remoteInputStatus"></p>
     </section>
 
     <section class="card">

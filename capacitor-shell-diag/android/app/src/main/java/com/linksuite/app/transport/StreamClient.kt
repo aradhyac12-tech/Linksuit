@@ -7,7 +7,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
-enum class StreamFrameType(val value: Int) { WEBCAM_JPEG(1), MIC_OPUS(2), MIC_PCM(3) }
+enum class StreamFrameType(val value: Int) { WEBCAM_JPEG(1), MIC_OPUS(2), MIC_PCM(3), SCREEN_JPEG(4) }
 
 /**
  * Connects to the PC's dedicated binary stream port (docs/PROTOCOL.md

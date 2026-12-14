@@ -657,6 +657,197 @@ document.addEventListener("DOMContentLoaded", function () {
     webcamStopBtn.classList.add("hidden");
   });
 
+  // ---- Shared fullscreen + floating pop-out helper, used by the webcam and PC-screen views ----
+  // Fullscreen is forced landscape (the point is to see more of a PC screen/webcam, which are both
+  // landscape-shaped) - lock is best-effort since some browsers/WebViews don't support it; it's not
+  // fatal if it silently does nothing.
+  function makeFullscreenable(sourceImg, fullscreenBtn, popupBtn, label) {
+    var overlay = null;
+    fullscreenBtn.addEventListener("click", function () {
+      overlay = document.createElement("div");
+      overlay.className = "media-fullscreen";
+      var img = document.createElement("img");
+      img.src = sourceImg.src;
+      var exitBtn = document.createElement("button");
+      exitBtn.className = "secondary exitFullscreenBtn";
+      exitBtn.textContent = "Exit";
+      overlay.appendChild(img);
+      overlay.appendChild(exitBtn);
+      document.body.appendChild(overlay);
+      sourceImg.addEventListener("load", function mirrorToFullscreen() { img.src = sourceImg.src; });
+      if (overlay.requestFullscreen) overlay.requestFullscreen().catch(function () {});
+      if (window.screen && window.screen.orientation && window.screen.orientation.lock) {
+        window.screen.orientation.lock("landscape").catch(function () {});
+      }
+      function close() {
+        if (window.screen && window.screen.orientation && window.screen.orientation.unlock) {
+          try { window.screen.orientation.unlock(); } catch (e) {}
+        }
+        if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+        overlay.remove();
+        overlay = null;
+      }
+      exitBtn.addEventListener("click", close);
+      overlay.addEventListener("click", function (e) { if (e.target === overlay) close(); });
+      // Forward taps on the fullscreen image to the same click-through handler as the normal view.
+      img.addEventListener("click", function (e) { sourceImg.dispatchEvent(forwardClick(e, img, sourceImg)); });
+    });
+
+    popupBtn.addEventListener("click", function () {
+      var pop = document.createElement("div");
+      pop.className = "floating-popup";
+      pop.style.top = "60px";
+      pop.style.right = "12px";
+      var bar = document.createElement("div");
+      bar.className = "popup-bar";
+      var title = document.createElement("span");
+      title.textContent = label;
+      var closeBtn = document.createElement("button");
+      closeBtn.className = "secondary";
+      closeBtn.textContent = "✕";
+      bar.appendChild(title);
+      bar.appendChild(closeBtn);
+      var img = document.createElement("img");
+      img.src = sourceImg.src;
+      pop.appendChild(bar);
+      pop.appendChild(img);
+      document.body.appendChild(pop);
+      sourceImg.addEventListener("load", function mirrorToPopup() { img.src = sourceImg.src; });
+      closeBtn.addEventListener("click", function () { pop.remove(); });
+      img.addEventListener("click", function (e) { sourceImg.dispatchEvent(forwardClick(e, img, sourceImg)); });
+
+      // Drag the whole popup by its title bar.
+      var dragging = false, startX = 0, startY = 0, startTop = 0, startLeft = 0;
+      bar.addEventListener("pointerdown", function (e) {
+        dragging = true;
+        startX = e.clientX; startY = e.clientY;
+        var rect = pop.getBoundingClientRect();
+        startTop = rect.top; startLeft = rect.left;
+        pop.style.right = "auto";
+        bar.setPointerCapture(e.pointerId);
+      });
+      bar.addEventListener("pointermove", function (e) {
+        if (!dragging) return;
+        pop.style.left = (startLeft + e.clientX - startX) + "px";
+        pop.style.top = (startTop + e.clientY - startY) + "px";
+      });
+      bar.addEventListener("pointerup", function () { dragging = false; });
+    });
+
+    // Re-dispatches a click at the same *relative* position on a differently-sized copy of the image,
+    // so click-through keeps working in fullscreen/pop-out, not just the inline card view.
+    function forwardClick(e, fromImg, toImg) {
+      var r = fromImg.getBoundingClientRect();
+      var fx = (e.clientX - r.left) / r.width;
+      var fy = (e.clientY - r.top) / r.height;
+      var toR = toImg.getBoundingClientRect();
+      return new MouseEvent("click", {
+        clientX: toR.left + fx * toR.width,
+        clientY: toR.top + fy * toR.height,
+        bubbles: true
+      });
+    }
+  }
+
+  makeFullscreenable(webcamImage, document.getElementById("webcamFullscreenBtn"), document.getElementById("webcamPopupBtn"), "PC webcam");
+
+  // ---- PC screen (watch the PC's own display, with click-through remote control) ----
+  var pcScreenResult = document.getElementById("pcScreenResult");
+  var pcScreenImage = document.getElementById("pcScreenImage");
+  var pcScreenBtn = document.getElementById("pcScreenBtn");
+  var pcScreenStopBtn = document.getElementById("pcScreenStopBtn");
+  var pcScreenStatus = document.getElementById("pcScreenStatus");
+  var pcScreenSize = null; // {width, height} the PC last reported, for mapping taps back to real pixels
+
+  pcScreenBtn.addEventListener("click", function () {
+    LinkSuite.requestPcScreenStream().then(function () {
+      logLine("Requested PC screen stream...");
+      pcScreenResult.classList.remove("hidden");
+      pcScreenBtn.classList.add("hidden");
+      pcScreenStopBtn.classList.remove("hidden");
+    }).catch(function (err) {
+      logLine("PC screen request failed: " + (err.message || err));
+    });
+  });
+  pcScreenStopBtn.addEventListener("click", function () {
+    LinkSuite.stopPcScreenStream().then(function () {
+      pcScreenResult.classList.add("hidden");
+      pcScreenBtn.classList.remove("hidden");
+      pcScreenStopBtn.classList.add("hidden");
+      logLine("Stopped PC screen stream.");
+    });
+  });
+  LinkSuite.addListener("pcScreenFrame", function (data) {
+    pcScreenImage.src = "data:image/jpeg;base64," + data.data;
+  });
+  LinkSuite.addListener("pcScreenSize", function (data) {
+    pcScreenSize = data; // {width, height} - only needed if a future feature wants real pixel coords
+  });
+  LinkSuite.addListener("pcScreenError", function (data) {
+    logLine("PC screen error: " + data.message);
+    pcScreenResult.classList.add("hidden");
+    pcScreenBtn.classList.remove("hidden");
+    pcScreenStopBtn.classList.add("hidden");
+  });
+
+  // Click-through: tap position relative to the *displayed* image maps directly to a normalized
+  // (0..1) fraction, which the PC applies against its own primary screen bounds - the actual pixel
+  // size (pcScreenSize) isn't needed for this since both ends work in the same 0..1 fraction space.
+  function sendClickThrough(imgEl, clientX, clientY, action) {
+    var r = imgEl.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return;
+    var x = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+    var y = Math.min(1, Math.max(0, (clientY - r.top) / r.height));
+    LinkSuite.sendPcMouseInput({ x: x, y: y, action: action || "click" }).catch(function (err) {
+      pcScreenStatus.textContent = "Couldn't send input: " + (err.message || err);
+    });
+  }
+  pcScreenImage.addEventListener("click", function (e) { sendClickThrough(pcScreenImage, e.clientX, e.clientY, "click"); });
+  makeFullscreenable(pcScreenImage, document.getElementById("pcScreenFullscreenBtn"), document.getElementById("pcScreenPopupBtn"), "PC screen");
+  // Fullscreen/pop-out click-through: makeFullscreenable's forwardClick re-dispatches a "click" event
+  // on the original pcScreenImage at the equivalent relative position, which the listener above
+  // catches and turns into the same sendClickThrough() call - so this one listener covers all three
+  // views (inline, fullscreen, pop-out) without duplicating the mapping logic per view.
+
+  // ---- Remote mouse (touchpad) & keyboard ----
+  var touchpad = document.getElementById("touchpad");
+  var remoteInputStatus = document.getElementById("remoteInputStatus");
+  function reportInputError(err) { remoteInputStatus.textContent = "Couldn't send input: " + (err.message || err); }
+
+  var padDragging = false, padLastX = 0, padLastY = 0;
+  touchpad.addEventListener("pointerdown", function (e) {
+    padDragging = true;
+    padLastX = e.clientX; padLastY = e.clientY;
+    touchpad.setPointerCapture(e.pointerId);
+  });
+  touchpad.addEventListener("pointermove", function (e) {
+    if (!padDragging) return;
+    var dx = e.clientX - padLastX, dy = e.clientY - padLastY;
+    padLastX = e.clientX; padLastY = e.clientY;
+    if (dx !== 0 || dy !== 0) LinkSuite.sendPcRelativeMouseInput({ dx: Math.round(dx), dy: Math.round(dy) }).catch(reportInputError);
+  });
+  touchpad.addEventListener("pointerup", function () { padDragging = false; });
+  document.getElementById("padLeftClickBtn").addEventListener("click", function () {
+    LinkSuite.sendPcRelativeMouseInput({ dx: 0, dy: 0, action: "click", button: "left" }).catch(reportInputError);
+  });
+  document.getElementById("padRightClickBtn").addEventListener("click", function () {
+    LinkSuite.sendPcRelativeMouseInput({ dx: 0, dy: 0, action: "click", button: "right" }).catch(reportInputError);
+  });
+
+  var keyboardText = document.getElementById("keyboardText");
+  document.getElementById("keyboardSendBtn").addEventListener("click", function () {
+    if (!keyboardText.value) return;
+    LinkSuite.sendPcKeyInput({ text: keyboardText.value }).then(function () {
+      keyboardText.value = "";
+    }).catch(reportInputError);
+  });
+  document.querySelectorAll(".keypad-row button[data-key]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      LinkSuite.sendPcKeyInput({ key: btn.dataset.key, action: "tap" }).catch(reportInputError);
+    });
+  });
+  LinkSuite.addListener("pcInputError", function (data) { remoteInputStatus.textContent = "PC input error: " + data.message; });
+
   // ---- Microphone ----
   var micStatus = document.getElementById("micStatus");
   var micBtn = document.getElementById("micBtn");

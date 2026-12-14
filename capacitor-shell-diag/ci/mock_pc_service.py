@@ -49,6 +49,7 @@ KEYFILE = None
 STREAM_FRAME_WEBCAM_JPEG = 1
 STREAM_FRAME_MIC_OPUS = 2
 STREAM_FRAME_MIC_PCM = 3
+STREAM_FRAME_SCREEN_JPEG = 4  # must match StreamServer.TypeScreenJpeg (PC) / StreamFrameType.SCREEN_JPEG (phone)
 
 
 def spawn_stream_server(frame_type, payload):
@@ -525,6 +526,32 @@ def handle(conn):
                 print(f"MOCKPC SENT audio.mic.stream.info port={port}", flush=True)
 
             elif msg["type"] == "audio.mic.stop":
+                pass  # nothing to clean up server-side in this test double
+
+            elif msg["type"] == "pcscreen.start":
+                # Same real binary-stream round trip as webcam, proving LinkSuitePlugin's StreamClient
+                # correctly tells SCREEN_JPEG (4) apart from WEBCAM_JPEG (1) - they share the same
+                # wire format, so a frame-type mixup would silently show the wrong image.
+                token = str(uuid.uuid4())
+                port = spawn_stream_server(STREAM_FRAME_SCREEN_JPEG, base64.b64decode(TINY_IMAGE_B64))
+                resp = {
+                    "type": "pcscreen.stream.info",
+                    "id": str(uuid.uuid4()),
+                    "ts": int(time.time() * 1000),
+                    "payload": {"port": port, "token": token},
+                }
+                f.write((json.dumps(resp) + "\n").encode("utf-8"))
+                size_resp = {
+                    "type": "pcscreen.size",
+                    "id": str(uuid.uuid4()),
+                    "ts": int(time.time() * 1000),
+                    "payload": {"width": 1920, "height": 1080},
+                }
+                f.write((json.dumps(size_resp) + "\n").encode("utf-8"))
+                f.flush()
+                print(f"MOCKPC SENT pcscreen.stream.info port={port}", flush=True)
+
+            elif msg["type"] == "pcscreen.stop":
                 pass  # nothing to clean up server-side in this test double
 
         # Process the message already read above (before we knew it wasn't

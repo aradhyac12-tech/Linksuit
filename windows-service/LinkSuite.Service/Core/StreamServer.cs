@@ -19,6 +19,7 @@ internal sealed class StreamServer
 {
     public const int Port = 52123;
     public const byte TypeWebcamJpeg = 1;
+    public const byte TypeScreenJpeg = 4; // 2 is reserved by the phone-side StreamFrameType.MIC_OPUS enum value (never actually sent by this PC service, but kept reserved to avoid any future collision)
     public const byte TypeMicPcm = 3;
 
     private static readonly TimeSpan OfferTtl = TimeSpan.FromSeconds(20);

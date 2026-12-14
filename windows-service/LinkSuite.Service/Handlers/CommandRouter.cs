@@ -86,6 +86,65 @@ internal sealed class CommandRouter
                     StopMic();
                     break;
 
+                case "pcscreen.start":
+                    await OnPcScreenStart(conn, env.Payload["inline"]?.GetValue<bool>() == true);
+                    break;
+                case "pcscreen.stop":
+                    StopPcScreen();
+                    break;
+
+                case "input.mouse":
+                {
+                    var action = env.Payload.GetString("action") ?? "move";
+                    var button = env.Payload.GetString("button");
+                    var x = env.Payload["x"]?.GetValue<double>();
+                    var y = env.Payload["y"]?.GetValue<double>();
+                    var dx = env.Payload["dx"]?.GetValue<int>();
+                    var dy = env.Payload["dy"]?.GetValue<int>();
+                    string? error;
+                    if (x != null && y != null)
+                    {
+                        // Absolute, normalized (0..1) against the PC's primary screen - used for
+                        // click-through on the mirrored screen-share image.
+                        error = await Task.Run(() => InputInjector.MoveOrClick(x.Value, y.Value, action, button));
+                    }
+                    else if (dx != null || dy != null)
+                    {
+                        // Relative (touchpad-style drag) - used for the standalone mouse control,
+                        // where the phone has no screen-share view to tap against.
+                        var clickAction = action == "move" ? null : action;
+                        error = await Task.Run(() => InputInjector.MoveRelativeOrClick(dx ?? 0, dy ?? 0, clickAction, button));
+                    }
+                    else
+                    {
+                        error = "Missing coordinates.";
+                    }
+                    if (error != null) await conn.TrySendAsync("input.error", new JsonObject { ["message"] = error }, env.Id);
+                    break;
+                }
+
+                case "input.scroll":
+                {
+                    var delta = env.Payload.GetInt("deltaLines") ?? 0;
+                    var error = await Task.Run(() => InputInjector.Scroll(delta));
+                    if (error != null) await conn.TrySendAsync("input.error", new JsonObject { ["message"] = error }, env.Id);
+                    break;
+                }
+
+                case "input.key":
+                {
+                    var text = env.Payload.GetString("text");
+                    var keyName = env.Payload.GetString("key");
+                    var action = env.Payload.GetString("action") ?? "tap";
+                    var error = !string.IsNullOrEmpty(text)
+                        ? await Task.Run(() => InputInjector.TypeText(text))
+                        : !string.IsNullOrEmpty(keyName)
+                            ? await Task.Run(() => InputInjector.PressKey(keyName, action))
+                            : "No text or key given.";
+                    if (error != null) await conn.TrySendAsync("input.error", new JsonObject { ["message"] = error }, env.Id);
+                    break;
+                }
+
                 case "fs.list":
                     await conn.TrySendAsync("fs.list.result", await Task.Run(() => FileBrowser.List(env.Payload.GetString("path"))), env.Id);
                     break;
@@ -199,6 +258,7 @@ internal sealed class CommandRouter
     {
         StopWebcam(conn);
         StopMic(conn);
+        StopPcScreen(conn);
         Services.CallMute.Restore();
         Services.Ui.CloseScreenShare();
     }
@@ -259,6 +319,73 @@ internal sealed class CommandRouter
             session = _webcam;
             _webcam = null;
             _webcamOwner = null;
+        }
+        session?.Dispose();
+    }
+
+    // ---------------------------------------------------------------- PC screen share (PC -> phone;
+    // the reverse of "screenshare.*" above, which is phone -> PC)
+
+    private readonly object _pcScreenLock = new();
+    private ScreenShareSession? _pcScreen;
+    private PeerConnection? _pcScreenOwner;
+
+    private async Task OnPcScreenStart(PeerConnection conn, bool inline)
+    {
+        var streams = Services.Streams;
+        if (!inline && (streams == null || !streams.Running))
+        {
+            await conn.TrySendAsync("pcscreen.error", new JsonObject { ["message"] = $"The PC's stream port ({StreamServer.Port}) could not be opened, so the screen can't be shared." });
+            return;
+        }
+
+        StopPcScreen(); // one capture at a time, same as the webcam
+        var (session, error) = await Task.Run(ScreenShareSession.TryOpen);
+        if (session == null)
+        {
+            await conn.TrySendAsync("pcscreen.error", new JsonObject { ["message"] = error });
+            return;
+        }
+
+        lock (_pcScreenLock)
+        {
+            _pcScreen = session;
+            _pcScreenOwner = conn;
+        }
+        Log.Info($"'{conn.Device.Name}' started watching the PC's screen");
+
+        if (inline)
+        {
+            // at most 6 fps inline (base64 over the control channel is heavier than the raw stream
+            // port), same reasoning as the webcam's inline path.
+            _ = session.RunAsync(new InlineStream(conn, "pcscreen.frame", 166, 1), conn.Cts.Token);
+        }
+        else
+        {
+            var token = streams!.CreateOffer(
+                (stream, ct) => session.RunAsync(stream, ct),
+                () => session.Dispose());
+            await conn.TrySendAsync("pcscreen.stream.info", new JsonObject
+            {
+                ["port"] = StreamServer.Port,
+                ["token"] = token
+            });
+        }
+
+        // Sent either way, right after starting, so the phone can map normalized tap coordinates
+        // (0..1) back to real PC screen pixels for click-through / remote mouse control.
+        await conn.TrySendAsync("pcscreen.size", new JsonObject { ["width"] = session.Width, ["height"] = session.Height });
+    }
+
+    private void StopPcScreen(PeerConnection? onlyIfOwner = null)
+    {
+        ScreenShareSession? session;
+        lock (_pcScreenLock)
+        {
+            if (onlyIfOwner != null && !ReferenceEquals(_pcScreenOwner, onlyIfOwner)) return;
+            session = _pcScreen;
+            _pcScreen = null;
+            _pcScreenOwner = null;
         }
         session?.Dispose();
     }
