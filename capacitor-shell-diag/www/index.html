@@ -192,10 +192,14 @@
       <h2>Remote mouse &amp; keyboard</h2>
       <p class="hint">Works even without the PC screen open above - drag the pad to move the PC's cursor.</p>
       <div class="touchpad" id="touchpad"></div>
-      <div class="row" style="margin-top:8px;">
+      <div class="touchpad-clicks">
         <button id="padLeftClickBtn" class="secondary">Left click</button>
         <button id="padRightClickBtn" class="secondary">Right click</button>
       </div>
+      <label class="direct-type-toggle" for="directTypeToggle">
+        <input id="directTypeToggle" type="checkbox" />
+        Direct typing (sends each key as you type, like KDE Connect)
+      </label>
       <label for="keyboardText">Type on the PC<input id="keyboardText" type="text" placeholder="Type here and press Send" autocapitalize="off" autocorrect="off" /></label>
       <button id="keyboardSendBtn" class="secondary">Send text</button>
       <div class="keypad-row">

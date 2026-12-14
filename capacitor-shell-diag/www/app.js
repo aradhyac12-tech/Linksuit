@@ -676,10 +676,15 @@ document.addEventListener("DOMContentLoaded", function () {
       document.body.appendChild(overlay);
       sourceImg.addEventListener("load", function mirrorToFullscreen() { img.src = sourceImg.src; });
       if (overlay.requestFullscreen) overlay.requestFullscreen().catch(function () {});
+      // Native Activity-level lock is the one that actually works reliably in an embedded
+      // WebView; the web Screen Orientation API below is kept only as a harmless extra for
+      // builds/surfaces where the native call isn't available (e.g. a plain browser preview).
+      if (LinkSuite.lockLandscape) LinkSuite.lockLandscape().catch(function () {});
       if (window.screen && window.screen.orientation && window.screen.orientation.lock) {
         window.screen.orientation.lock("landscape").catch(function () {});
       }
       function close() {
+        if (LinkSuite.unlockOrientation) LinkSuite.unlockOrientation().catch(function () {});
         if (window.screen && window.screen.orientation && window.screen.orientation.unlock) {
           try { window.screen.orientation.unlock(); } catch (e) {}
         }
@@ -814,35 +819,102 @@ document.addEventListener("DOMContentLoaded", function () {
   var remoteInputStatus = document.getElementById("remoteInputStatus");
   function reportInputError(err) { remoteInputStatus.textContent = "Couldn't send input: " + (err.message || err); }
 
-  var padDragging = false, padLastX = 0, padLastY = 0;
+  // Mild, short haptic buzz on an input action - best-effort, never blocks the actual input if the
+  // device/browser doesn't support vibration or the permission isn't granted.
+  function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
+
+  var padDragging = false, padLastX = 0, padLastY = 0, padDownX = 0, padDownY = 0, padMoved = false;
+  var pendingTapTimer = null;
+  var DOUBLE_TAP_MS = 260, TAP_MOVE_TOLERANCE = 8;
+
   touchpad.addEventListener("pointerdown", function (e) {
     padDragging = true;
+    padMoved = false;
     padLastX = e.clientX; padLastY = e.clientY;
+    padDownX = e.clientX; padDownY = e.clientY;
     touchpad.setPointerCapture(e.pointerId);
   });
   touchpad.addEventListener("pointermove", function (e) {
     if (!padDragging) return;
     var dx = e.clientX - padLastX, dy = e.clientY - padLastY;
     padLastX = e.clientX; padLastY = e.clientY;
+    if (Math.abs(e.clientX - padDownX) > TAP_MOVE_TOLERANCE || Math.abs(e.clientY - padDownY) > TAP_MOVE_TOLERANCE) padMoved = true;
     if (dx !== 0 || dy !== 0) LinkSuite.sendPcRelativeMouseInput({ dx: Math.round(dx), dy: Math.round(dy) }).catch(reportInputError);
   });
-  touchpad.addEventListener("pointerup", function () { padDragging = false; });
+  touchpad.addEventListener("pointerup", function () {
+    padDragging = false;
+    if (padMoved) return; // a drag, not a tap - the move above already handled the cursor
+    // Standard trackpad tap-to-click: a lone tap sends a single left click after a short grace
+    // window; if a second tap lands inside that window, it's a double-click instead (and the
+    // pending single click is cancelled rather than also firing) - same logic as a real trackpad
+    // or KDE Connect's touchpad, so it doesn't fire two separate clicks for one fast double-tap.
+    if (pendingTapTimer) {
+      clearTimeout(pendingTapTimer);
+      pendingTapTimer = null;
+      buzz(15);
+      LinkSuite.sendPcRelativeMouseInput({ dx: 0, dy: 0, action: "click", button: "left" }).then(function () {
+        return LinkSuite.sendPcRelativeMouseInput({ dx: 0, dy: 0, action: "click", button: "left" });
+      }).catch(reportInputError);
+    } else {
+      pendingTapTimer = setTimeout(function () {
+        pendingTapTimer = null;
+        buzz(10);
+        LinkSuite.sendPcRelativeMouseInput({ dx: 0, dy: 0, action: "click", button: "left" }).catch(reportInputError);
+      }, DOUBLE_TAP_MS);
+    }
+  });
   document.getElementById("padLeftClickBtn").addEventListener("click", function () {
+    buzz(10);
     LinkSuite.sendPcRelativeMouseInput({ dx: 0, dy: 0, action: "click", button: "left" }).catch(reportInputError);
   });
   document.getElementById("padRightClickBtn").addEventListener("click", function () {
+    buzz(10);
     LinkSuite.sendPcRelativeMouseInput({ dx: 0, dy: 0, action: "click", button: "right" }).catch(reportInputError);
   });
 
   var keyboardText = document.getElementById("keyboardText");
-  document.getElementById("keyboardSendBtn").addEventListener("click", function () {
+  var keyboardSendBtn = document.getElementById("keyboardSendBtn");
+  var directTypeToggle = document.getElementById("directTypeToggle");
+
+  keyboardSendBtn.addEventListener("click", function () {
     if (!keyboardText.value) return;
     LinkSuite.sendPcKeyInput({ text: keyboardText.value }).then(function () {
       keyboardText.value = "";
     }).catch(reportInputError);
   });
+
+  directTypeToggle.addEventListener("change", function () {
+    var direct = directTypeToggle.checked;
+    keyboardText.value = "";
+    keyboardText.placeholder = direct ? "Type here - sent instantly, like KDE Connect" : "Type here and press Send";
+    keyboardSendBtn.classList.toggle("hidden", direct);
+  });
+
+  // Direct-typing mode (KDE Connect style): every keystroke goes straight to the PC instead of
+  // waiting for the Send button. Named keys (Enter/Backspace/Tab/Escape/arrows) are caught on
+  // keydown and sent as a named key press, not as text - the field is kept empty throughout so
+  // there's never anything left to manually clear or to accidentally double-send. Printable
+  // characters (including IME/composed input, which keydown alone can't see correctly) are sent
+  // from the subsequent "input" event instead, using whatever text just landed in the field.
+  var directNamedKeys = { "Enter": "Enter", "Backspace": "Backspace", "Tab": "Tab", "Escape": "Escape" };
+  keyboardText.addEventListener("keydown", function (e) {
+    if (!directTypeToggle.checked) return;
+    var named = directNamedKeys[e.key];
+    if (!named) return;
+    e.preventDefault();
+    LinkSuite.sendPcKeyInput({ key: named, action: "tap" }).catch(reportInputError);
+  });
+  keyboardText.addEventListener("input", function () {
+    if (!directTypeToggle.checked) return;
+    var text = keyboardText.value;
+    keyboardText.value = "";
+    if (!text) return;
+    LinkSuite.sendPcKeyInput({ text: text }).catch(reportInputError);
+  });
+
   document.querySelectorAll(".keypad-row button[data-key]").forEach(function (btn) {
     btn.addEventListener("click", function () {
+      buzz(10);
       LinkSuite.sendPcKeyInput({ key: btn.dataset.key, action: "tap" }).catch(reportInputError);
     });
   });

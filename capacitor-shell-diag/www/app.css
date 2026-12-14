@@ -454,8 +454,18 @@ select {
 .floating-popup .popup-bar button { margin: 0; padding: 2px 8px; width: auto; font-size: 0.78rem; }
 
 .touchpad {
-  height: 140px; border-radius: 10px; background: var(--surface);
+  height: 260px; border-radius: 14px; background: var(--surface);
   border: 1px solid var(--border); touch-action: none; margin-top: 8px;
+  position: relative; overflow: hidden;
 }
+.touchpad::after {
+  content: "Drag to move \00B7 Tap to click \00B7 Double-tap to double-click";
+  position: absolute; left: 0; right: 0; bottom: 10px; text-align: center;
+  color: var(--text-muted); font-size: 0.75rem; pointer-events: none;
+}
+.touchpad-clicks { display: flex; gap: 8px; margin-top: 10px; }
+.touchpad-clicks button { margin-top: 0; flex: 1 1 0; }
 .keypad-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .keypad-row button { margin-top: 0; flex: 1 1 auto; min-width: 60px; }
+.direct-type-toggle { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; }
+.direct-type-toggle input { width: auto; margin: 0; }

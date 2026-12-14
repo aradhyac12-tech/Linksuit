@@ -21,6 +21,27 @@ internal static class FileBrowser
             if (string.IsNullOrEmpty(path))
             {
                 var drives = new JsonArray();
+                // Quick-access folders first (Downloads, Documents, Desktop, Pictures, Music, Videos) -
+                // same shortcut Windows Explorer's own sidebar gives you, so the phone doesn't start
+                // from a bare drive-letter list every time, which is what "start from my PC" meant.
+                // Each carries an absolute "path" (fsFullPath() in app.js already prefers e.path over
+                // joining e.name onto the current directory, so this works with no phone-side change)
+                // and is skipped if the folder doesn't actually exist on this PC/account.
+                foreach (var qa in QuickAccessFolders())
+                {
+                    if (Directory.Exists(qa.Path))
+                    {
+                        drives.Add(new JsonObject
+                        {
+                            ["name"] = qa.Label,
+                            ["path"] = qa.Path,
+                            ["isDir"] = true,
+                            ["size"] = 0,
+                            ["mtime"] = 0,
+                            ["isQuickAccess"] = true
+                        });
+                    }
+                }
                 foreach (var d in DriveInfo.GetDrives())
                 {
                     if (!d.IsReady) continue;
@@ -178,5 +199,20 @@ internal static class FileBrowser
     private static IEnumerable<string> SafeEnumerate(Func<string[]> get)
     {
         try { return get(); } catch { return Array.Empty<string>(); }
+    }
+
+    private static IEnumerable<(string Label, string Path)> QuickAccessFolders()
+    {
+        // Downloads has no Environment.SpecialFolder entry (it's a "known folder", not a classic
+        // special folder) - UserProfile\Downloads is the documented, stable path for it on every
+        // supported Windows version, so build it directly rather than pulling in the SHGetKnownFolderPath
+        // COM interop just for this one folder.
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        yield return ("Downloads", Path.Combine(profile, "Downloads"));
+        yield return ("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.Desktop));
+        yield return ("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+        yield return ("Pictures", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
+        yield return ("Music", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic));
+        yield return ("Videos", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos));
     }
 }

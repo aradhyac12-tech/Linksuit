@@ -7,9 +7,12 @@ namespace LinkSuite.Service.Handlers;
 /// <summary>One live webcam capture, streamed as JPEG frames over the stream channel.</summary>
 internal sealed class WebcamSession : IDisposable
 {
-    private const int MaxWidth = 960;
-    private const int Fps = 15;
-    private const int JpegQuality = 70;
+    // Full 720p, no downscale, and a high JPEG quality: this travels over the dedicated binary
+    // stream channel (StreamServer.WriteFrame), not the JSON/base64 envelope protocol, so there's
+    // no per-line size cap to stay under here - the LAN link has plenty of headroom for this.
+    private const int MaxWidth = 1280;
+    private const int Fps = 20;
+    private const int JpegQuality = 90;
 
     private readonly VideoCapture _cap;
     private readonly CancellationTokenSource _cts = new();
@@ -28,8 +31,11 @@ internal sealed class WebcamSession : IDisposable
             {
                 cap = new VideoCapture(0, api);
                 if (!cap.IsOpened()) { cap.Dispose(); continue; }
-                cap.Set(VideoCaptureProperties.FrameWidth, 1280);
-                cap.Set(VideoCaptureProperties.FrameHeight, 720);
+                // Ask for 1080p - a camera that can't do it just clamps to its own max (OpenCV/DShow
+                // silently picks the nearest supported mode), so this is a safe "ask for the best" rather
+                // than a hard requirement; MaxWidth above still caps what we actually send either way.
+                cap.Set(VideoCaptureProperties.FrameWidth, 1920);
+                cap.Set(VideoCaptureProperties.FrameHeight, 1080);
 
                 using var probe = new Mat();
                 var ok = false;

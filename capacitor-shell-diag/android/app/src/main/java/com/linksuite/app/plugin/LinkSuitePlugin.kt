@@ -1185,7 +1185,21 @@ class LinkSuitePlugin : Plugin() {
             return
         }
         val transferId = UUID.randomUUID().toString()
+        // If the PC's file.ack never arrives - most likely because the connection dropped or was
+        // mid-reconnect right as the offer went out - there was previously nothing to time this out:
+        // pendingOutboundAcks[transferId] just sat there forever and the call()'s promise never
+        // resolved or rejected, so the UI showed no progress and no error either. A send that silently
+        // hangs looks identical to "file sharing doesn't work" from the user's side, so give it a
+        // bounded wait and a real, visible failure instead.
+        val timeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val timeoutRunnable = Runnable {
+            if (pendingOutboundAcks.remove(transferId) != null) {
+                call.reject("The PC didn't respond to the file request - check it's still connected and try again.")
+            }
+        }
+        timeoutHandler.postDelayed(timeoutRunnable, 15_000)
         pendingOutboundAcks[transferId] = {
+            timeoutHandler.removeCallbacks(timeoutRunnable)
             sendFileChunks(client, transferId, name, bytes)
             val ret = JSObject()
             ret.put("status", "sent")
@@ -1599,6 +1613,25 @@ class LinkSuitePlugin : Plugin() {
         call.resolve()
     }
 
+    // ---- Fullscreen orientation lock (webcam / PC screen share) ----
+    // The web Screen Orientation API (screen.orientation.lock) that app.js tries first is
+    // unreliable inside an embedded Android WebView - it depends on the device's WebView build
+    // actually supporting orientation lock from a *web* fullscreen element, which many don't, and
+    // silently rejects instead of throwing anything actionable. Locking the host Activity's own
+    // requestedOrientation is the one mechanism Android guarantees will actually rotate the screen,
+    // so www/app.js calls this as the real fix and only falls back to the web API as a no-op nicety.
+    @PluginMethod
+    fun lockLandscape(call: PluginCall) {
+        activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun unlockOrientation(call: PluginCall) {
+        activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        call.resolve()
+    }
+
     @PluginMethod
     fun stopMicStream(call: PluginCall) {
         stopMicInternal()
@@ -1660,7 +1693,7 @@ class LinkSuitePlugin : Plugin() {
         if (envelope.getString("type") != "audio.mic.stream.info") return
         val payload = envelope.getJSONObject("payload")
         if (payload.optBoolean("inline")) {
-            pcmPlayer = PcmAudioPlayer(payload.getInt("sampleRate"), payload.getInt("channels"), micEarpiece).also { routeAudio(); it.start() }
+            pcmPlayer = PcmAudioPlayer(payload.getInt("sampleRate"), payload.getInt("channels"), micEarpiece, context).also { routeAudio(); it.start() }
             return
         }
         val port = payload.getInt("port")
@@ -1683,7 +1716,7 @@ class LinkSuitePlugin : Plugin() {
                 }
             }.also { it.start() }
         } else {
-            val player = PcmAudioPlayer(sampleRate, channels, micEarpiece).also { routeAudio(); it.start() }
+            val player = PcmAudioPlayer(sampleRate, channels, micEarpiece, context).also { routeAudio(); it.start() }
             pcmPlayer = player
             micStreamClient = StreamClient(peer.host, port, token, peer.certFingerprint) { type, data ->
                 if (type == StreamFrameType.MIC_PCM) {
