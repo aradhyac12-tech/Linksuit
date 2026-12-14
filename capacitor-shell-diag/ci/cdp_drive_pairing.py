@@ -345,15 +345,24 @@ def main():
     # hides every other tab's cards with display:none/.off-tab), so switch to it first - otherwise
     # pcScreenImage.getBoundingClientRect() is all zeros and the click silently no-ops client-side,
     # which looks identical to the input never reaching the PC.
-    eval_js(
+    tab_switch_resp = eval_js(
         "(function(){var btns=document.querySelectorAll('nav button');"
         "for (var i=0;i<btns.length;i++) if (btns[i].textContent==='Media') { btns[i].click(); return true; }"
         "return false;})()"
     )
+    print("Media tab switch clicked:", tab_switch_resp, flush=True)
     time.sleep(1)  # let the layout settle (off-tab -> visible) before measuring getBoundingClientRect()
     rect_check = eval_js(
-        "(function(){var el=document.getElementById('pcScreenImage');"
-        "var r=el.getBoundingClientRect(); return JSON.stringify({w:r.width,h:r.height});})()"
+        "(function(){var img=document.getElementById('pcScreenImage');"
+        "var card=img.closest('section.card');"
+        "var wrap=img.parentElement;"
+        "var r=img.getBoundingClientRect();"
+        "return JSON.stringify({w:r.width,h:r.height,"
+        "cardOffTab: card ? card.classList.contains('off-tab') : 'no-card',"
+        "resultHidden: document.getElementById('pcScreenResult').classList.contains('hidden'),"
+        "wrapDisplay: wrap ? getComputedStyle(wrap).display : 'no-wrap',"
+        "imgDisplay: getComputedStyle(img).display,"
+        "src: img.src.slice(0,40)});})()"
     )
     print("pcScreenImage rect after tab switch:", rect_check, flush=True)
     click_resp = eval_js(
