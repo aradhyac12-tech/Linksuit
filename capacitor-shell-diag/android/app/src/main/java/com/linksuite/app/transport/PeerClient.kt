@@ -56,9 +56,19 @@ class PeerClient(private val context: Context) {
 
     // Set once connect() has actually launched the reconnect loop, so a second connect() call on an
     // already-running shared instance (see companion object below) doesn't start a duplicate loop
-    // fighting over the same socket/writer fields.
-    @Volatile private var started = false
-    val isRunning: Boolean get() = started && !stopped
+    // fighting over the same socket/writer fields. This is an AtomicBoolean, not a @Volatile var,
+    // because LinkSuiteConnectionService.onStartCommand() and LinkSuitePlugin.beginConnect() can both
+    // call connect() within milliseconds of each other on different threads at cold start - a plain
+    // "if (started) return; started = true" is a check-then-act race: both callers can read `false`
+    // before either writes `true`, launching TWO runForever() loops on the same instance. Those two
+    // loops then fight forever over the shared socket/writer fields and the PC's "phone reconnected,
+    // drop the zombie" logic (PeerServer.cs) kicks whichever loop's connection is older every time the
+    // other (re)authenticates - a self-sustaining connect/kick/reconnect cycle that looks exactly like
+    // "Connected" flapping to "Reconnecting" every couple of seconds forever, even on a perfectly
+    // stable LAN, and explains commands silently failing (whichever loop's socket is mid-kill eats the
+    // reply). compareAndSet makes only one caller ever win the race.
+    private val started = java.util.concurrent.atomic.AtomicBoolean(false)
+    val isRunning: Boolean get() = started.get() && !stopped
 
     // Secondary subscribers to state changes (LinkSuiteConnectionService uses this to drive its
     // persistent notification) that don't disturb the single onStateChanged slot the UI plugin uses.
@@ -74,11 +84,10 @@ class PeerClient(private val context: Context) {
     private var netCallback: android.net.ConnectivityManager.NetworkCallback? = null
 
     fun connect() {
-        if (started) { stopped = false; return } // already running (or the UI reattached to a shared,
-        // live instance) - nothing to (re)start, and launching a second runForever would race the
-        // first one over the same socket.
-        started = true
         stopped = false
+        if (!started.compareAndSet(false, true)) return // already running (or the UI reattached to a
+        // shared, live instance) - nothing to (re)start. compareAndSet is atomic, so of two callers
+        // racing here (see the comment on `started` above), exactly one proceeds past this line.
         registerNetworkCallback()
         scope.launch { runForever() }
     }
@@ -310,7 +319,7 @@ class PeerClient(private val context: Context) {
 
     fun disconnect() {
         stopped = true
-        started = false
+        started.set(false)
         unregisterNetworkCallback()
         scope.cancel()
         runCatching { socket?.close() }

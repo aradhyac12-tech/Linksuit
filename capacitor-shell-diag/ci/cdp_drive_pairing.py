@@ -639,6 +639,31 @@ def main():
         sys.exit(1)
     print(f"RELAUNCH REATTACHED TO LIVE CONNECTION IN {reconnect_elapsed:.1f}s CONFIRMED", flush=True)
 
+    # 16b. Regression check for the connect()-race bug reported against a live device: the background
+    # service and the UI could each start their own reconnect loop on the same shared PeerClient within
+    # milliseconds of each other at cold start, and those two loops would then fight forever (each
+    # login kicks the other's connection as a "duplicate" on the PC side), which looked like "Connected"
+    # flapping to "Reconnecting" every couple of seconds even while idle on a stable LAN. Simulate real
+    # idle usage - poll connection state only, no redundant connect() calls - for long enough to catch
+    # the self-sustaining ping-pong this bug produced; it never resolves on its own once two loops exist.
+    flap_count = 0
+    idle_started = time.time()
+    while time.time() - idle_started < 25.0:
+        idle_resp = eval_js(
+            "Capacitor.Plugins.LinkSuite.getConnectionState().then(r => JSON.stringify(r))",
+            await_promise=True,
+        )
+        idle_value = idle_resp.get("result", {}).get("result", {}).get("value", "")
+        if '"state":"connected"' not in idle_value.replace(" ", ""):
+            flap_count += 1
+        time.sleep(1.0)
+    if flap_count > 0:
+        print(f"FAILED: connection flapped away from 'connected' {flap_count} time(s) during 25s of "
+              "idle polling - duplicate reconnect loops racing (connect() race) is the known cause",
+              flush=True)
+        sys.exit(1)
+    print("CONNECTION STAYED STABLE DURING 25s IDLE (NO RECONNECT-RACE FLAPPING) CONFIRMED", flush=True)
+
     # 17. PC file browser: list, search, open, delete, and pull a file (which
     # arrives through the same file.offer/file.chunk path already proven above).
     list_resp = eval_js(
