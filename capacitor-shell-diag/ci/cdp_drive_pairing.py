@@ -322,7 +322,11 @@ def main():
     # SCREEN_JPEG (4) frame type specifically isn't mistaken for WEBCAM_JPEG (1) on the wire - they
     # share the exact same [len][type][payload] framing, so this is a real place a type mixup could
     # slip through unnoticed (both would "just show an image").
-    eval_js("Capacitor.Plugins.LinkSuite.requestPcScreenStream()", await_promise=True)
+    # Click the real button (not just the plugin method directly, unlike the webcam test above) so the
+    # click-through test below sees the UI in the same state a real user watching the screen would -
+    # app.js's click handler is what un-hides #pcScreenResult (and the <img> inside it), which calling
+    # the plugin method alone skips.
+    eval_js("document.getElementById('pcScreenBtn').click(); true")
     pcscreen_src = ""
     for _ in range(10):
         time.sleep(1)
