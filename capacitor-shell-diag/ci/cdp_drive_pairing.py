@@ -92,10 +92,26 @@ def attach_devtools():
             "id": msg_id[0], "method": "Runtime.evaluate",
             "params": {"expression": expr, "awaitPromise": await_promise, "returnByValue": True},
         }))
-        while True:
-            resp = json.loads(ws.recv())
-            if resp.get("id") == msg_id[0]:
-                return resp
+        try:
+            while True:
+                resp = json.loads(ws.recv())
+                if resp.get("id") == msg_id[0]:
+                    return resp
+        except Exception:
+            # The devtools socket died mid-call - almost always because the app process itself
+            # crashed. Dump logcat right here (rather than only at the script's normal end-of-run
+            # collection step, which this exception prevents from ever being reached) so the actual
+            # crash reason survives instead of being replaced by a generic "connection lost" error.
+            print(f"FAILED: devtools socket died while evaluating: {expr[:200]!r}", flush=True)
+            try:
+                subprocess.run(["adb", "logcat", "-d"], stdout=open("ci/crash-logcat.txt", "w"), timeout=15)
+                with open("ci/crash-logcat.txt", "r", errors="replace") as fh:
+                    tail = fh.read()[-8000:]
+                print("---- logcat tail around the crash ----", flush=True)
+                print(tail, flush=True)
+            except Exception as logcat_err:
+                print(f"(couldn't capture logcat: {logcat_err})", flush=True)
+            raise
 
     return eval_js
 
