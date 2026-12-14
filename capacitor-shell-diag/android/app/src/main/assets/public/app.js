@@ -443,6 +443,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function mgrRenderRow(container, name, statusText, actions, primaryAction) {
     var row = document.createElement("div");
     row.className = "mgr-entry";
+    row.dataset.searchName = name.toLowerCase();
     var nameSpan = document.createElement("span");
     nameSpan.className = "mgr-name";
     nameSpan.textContent = name;
@@ -541,6 +542,29 @@ document.addEventListener("DOMContentLoaded", function () {
 
   document.getElementById("appsRunningBtn").addEventListener("click", loadRunningApps);
   document.getElementById("appsInstalledBtn").addEventListener("click", loadInstalledApps);
+
+  // One search box filters both the apps list and the services list below it by substring match
+  // on whatever name mgrRenderRow tagged each row with - no server round-trip, just hides rows
+  // already on screen, so it stays instant even on a slower PC/connection.
+  var taskManagerSearch = document.getElementById("taskManagerSearch");
+  taskManagerSearch.addEventListener("input", function () {
+    var q = taskManagerSearch.value.trim().toLowerCase();
+    [appsList, servicesList].forEach(function (list) {
+      Array.prototype.forEach.call(list.children, function (row) {
+        row.classList.toggle("hidden", !!q && row.dataset.searchName && row.dataset.searchName.indexOf(q) === -1);
+      });
+    });
+  });
+
+  // First time the merged Task Manager tab is opened, populate it immediately rather than leaving
+  // it blank until the user taps Running/Installed/Refresh themselves.
+  var taskManagerLoaded = false;
+  window.taskManagerAutoLoad = function () {
+    if (taskManagerLoaded) return;
+    taskManagerLoaded = true;
+    loadRunningApps();
+    loadServices();
+  };
 
   var servicesList = document.getElementById("servicesList");
   var servicesStatus = document.getElementById("servicesStatus");

@@ -8,7 +8,10 @@
 </head>
 <body>
   <div id="statusBadge" class="badge badge-unpaired">Not paired</div>
-  <h1>LinkSuite Companion</h1>
+  <div class="brand-header">
+    <div class="brand-mark">L</div>
+    <h1>LinkSuite</h1>
+  </div>
 
   <section id="pairForm" class="card">
     <h2>Pair with your PC</h2>
@@ -104,6 +107,25 @@
         <button id="fsSelectionDeleteBtn" class="danger">Delete</button>
       </div>
       <p class="hint" id="fsStatus"></p>
+    </section>
+
+    <section class="card">
+      <h2>PC system stats</h2>
+      <div class="row">
+        <button id="statsBtn">Start watching</button>
+        <button id="statsStopBtn" class="secondary hidden">Stop</button>
+      </div>
+      <div id="statsResult" class="hidden">
+        <p id="statsSummary"></p>
+        <div id="statsDetails" class="stat-grid"></div>
+        <div id="statsDrives"></div>
+        <ul id="statsProcesses"></ul>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Search apps &amp; services</h2>
+      <input id="taskManagerSearch" type="text" placeholder="Search running/installed apps and services..." autocapitalize="off" autocorrect="off" />
     </section>
 
     <section class="card">
@@ -258,20 +280,6 @@
       <label>Meeting link<input id="meetingUrl" type="text" placeholder="https://zoom.us/j/..." autocapitalize="off" autocorrect="off" /></label>
       <button id="meetingOpenBtn">Open on PC</button>
       <p class="hint" id="meetingStatus"></p>
-    </section>
-
-    <section class="card">
-      <h2>PC system stats</h2>
-      <div class="row">
-        <button id="statsBtn">Start watching</button>
-        <button id="statsStopBtn" class="secondary hidden">Stop</button>
-      </div>
-      <div id="statsResult" class="hidden">
-        <p id="statsSummary"></p>
-        <div id="statsDetails" class="stat-grid"></div>
-        <div id="statsDrives"></div>
-        <ul id="statsProcesses"></ul>
-      </div>
     </section>
 
   </div>

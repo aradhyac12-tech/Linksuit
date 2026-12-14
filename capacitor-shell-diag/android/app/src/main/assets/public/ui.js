@@ -1,11 +1,15 @@
 // Tabs, log panel and performance graph. Only changes layout; app.js keeps the behaviour.
 (function () {
-  var tabs = ["Home", "Share", "Media", "Stats", "Tools", "Logs"];
+  // "Task Manager" merges what used to be the separate Stats tab (the live CPU/RAM/GPU/Disk graph)
+  // with the Tools tab's app/service lists - same idea as Windows' own Task Manager window, which
+  // is exactly what was asked for: one place for "what's using my PC right now", with one search
+  // box across all of it. Terminal and the connection diagnostic aren't task-manager-shaped things,
+  // so they stay behind in a (now smaller) Tools tab.
+  var tabs = ["Home", "Share", "Media", "Task Manager", "Tools", "Logs"];
   var byTitle = { "Clipboard sync": "Share", "Files": "Share", "Browse PC files": "Share", "PC screenshot": "Share",
     "PC webcam": "Media", "PC microphone": "Media", "Media controls": "Media",
     "Share this phone's screen": "Media", "Watch PC's screen": "Media", "Remote mouse & keyboard": "Media",
-    "PC system stats": "Stats",
-    "PC apps": "Tools", "PC services": "Tools",
+    "PC system stats": "Task Manager", "PC apps": "Task Manager", "PC services": "Task Manager",
     "Terminal": "Tools", "Connection diagnostic": "Tools" };
 
   var log = document.getElementById("log");
@@ -42,9 +46,14 @@
     current = name;
     cards.forEach(function (c) { c.classList.toggle("off-tab", c.dataset.tab !== name); });
     Array.prototype.forEach.call(nav.children, function (b) { b.classList.toggle("active", b.textContent === name); });
-    var needsPc = name === "Share" || name === "Media" || name === "Stats";
+    var needsPc = name === "Share" || name === "Media" || name === "Task Manager";
     offline.classList.toggle("off-tab", !(needsPc && connected.classList.contains("hidden")));
     window.scrollTo(0, 0);
+    // Load the apps/services lists the first time the tab is actually opened, rather than leaving
+    // them empty until the user taps "Running"/"Installed"/"Refresh" themselves - the merged tab is
+    // supposed to read like Windows' own Task Manager, which shows you something the moment you open
+    // it. window.taskManagerAutoLoad is set up by app.js, once, the first time this fires.
+    if (name === "Task Manager" && window.taskManagerAutoLoad) window.taskManagerAutoLoad();
   }
   tabs.forEach(function (name) {
     var b = document.createElement("button");
