@@ -174,7 +174,7 @@ class LinkSuitePlugin : Plugin() {
     private val incomingTransfers = mutableMapOf<String, InTransfer>()
 
     // Outbound phone -> PC sends awaiting the PC's file.ack before chunking starts.
-    private val pendingOutboundAcks = mutableMapOf<String, () -> Unit>()
+    private val pendingOutboundAcks = mutableMapOf<String, (Boolean) -> Unit>()
 
     // One screenshot request in flight at a time (matches the native app's UX).
     private var pendingScreenshotCall: PluginCall? = null
@@ -1198,14 +1198,24 @@ class LinkSuitePlugin : Plugin() {
             }
         }
         timeoutHandler.postDelayed(timeoutRunnable, 15_000)
-        pendingOutboundAcks[transferId] = {
+        pendingOutboundAcks[transferId] = { accepted ->
             timeoutHandler.removeCallbacks(timeoutRunnable)
-            sendFileChunks(client, transferId, name, bytes)
-            val ret = JSObject()
-            ret.put("status", "sent")
-            ret.put("name", name)
-            ret.put("bytes", bytes.size)
-            call.resolve(ret)
+            if (accepted) {
+                sendFileChunks(client, transferId, name, bytes)
+                val ret = JSObject()
+                ret.put("status", "sent")
+                ret.put("name", name)
+                ret.put("bytes", bytes.size)
+                call.resolve(ret)
+            } else {
+                // The PC's file.ack had accepted=false (file too large, or it failed to open a
+                // destination for it). Previously this was ignored - pendingOutboundAcks.remove(...)
+                // was invoked unconditionally regardless of the accepted flag, so the phone sent every
+                // chunk anyway (the PC just silently dropped them, since it never created a transfer
+                // entry for this id) and still told the user "Sent". Stop here instead: no wasted
+                // upload, and a real error reaches the UI.
+                call.reject("The PC couldn't accept this file (it may be too large, or the PC hit an error saving it).")
+            }
         }
         client.send("file.offer", JSONObject().put("name", name).put("size", bytes.size), id = transferId)
     }
@@ -1262,7 +1272,8 @@ class LinkSuitePlugin : Plugin() {
     private fun handleFileEnvelope(client: PeerClient, envelope: JSONObject) {
         when (envelope.getString("type")) {
             "file.ack" -> {
-                pendingOutboundAcks.remove(envelope.getString("id"))?.invoke()
+                val accepted = envelope.optJSONObject("payload")?.optBoolean("accepted", true) ?: true
+                pendingOutboundAcks.remove(envelope.getString("id"))?.invoke(accepted)
             }
             "file.offer" -> {
                 val payload = envelope.getJSONObject("payload")

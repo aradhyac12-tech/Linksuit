@@ -501,7 +501,19 @@ internal sealed class CommandRouter
     private static void OnFileChunk(PeerConnection conn, Envelope env)
     {
         var id = env.Payload.GetString("transferId");
-        if (id == null || !conn.Transfers.TryGetValue(id, out var transfer)) return;
+        if (id == null) return;
+        if (!conn.Transfers.TryGetValue(id, out var transfer))
+        {
+            // The offer for this id was accepted on a connection object that no longer matches
+            // conn.Transfers (most likely: the socket reconnected mid-transfer and the phone kept
+            // sending chunks against the old transferId). Previously this just returned silently -
+            // every chunk was dropped with no log line and no notification, so a transfer could
+            // "complete" on the phone (100% locally) while the PC received nothing at all and gave
+            // no sign anything had gone wrong. Make that failure visible instead of silent.
+            Log.Error($"File chunk for unknown/expired transfer {id} - dropped (likely a reconnect mid-transfer).");
+            Services.Ui.Notify("File transfer failed", "Connection dropped partway through - please resend.");
+            return;
+        }
 
         try
         {
@@ -522,6 +534,7 @@ internal sealed class CommandRouter
             Log.Error($"File transfer {id} failed: {ex.Message}");
             transfer.Abort();
             conn.Transfers.Remove(id);
+            Services.Ui.Notify("File transfer failed", $"{transfer.Name}: {ex.Message}");
         }
     }
 

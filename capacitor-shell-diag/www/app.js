@@ -192,8 +192,16 @@ document.addEventListener("DOMContentLoaded", function () {
     logLine("Opening file picker...");
     LinkSuite.pickAndSendFile().then(function (res) {
       logLine("Sent " + res.name + " (" + res.bytes + " bytes).");
+      // The "sending" progress bar (filled by the fileProgress listener below as chunks go out)
+      // was never hidden on success - it previously only got hidden by the fileReceived listener,
+      // which only fires for the opposite (PC -> phone) direction. A finished send just sat there
+      // frozen at 100%, which looks exactly like a stuck/failed transfer even though it worked.
+      fileProgressText.textContent = "Sent " + res.name + " (" + (res.bytes / 1024).toFixed(0) + " KB).";
+      setTimeout(function () { fileProgressWrap.classList.add("hidden"); }, 1500);
     }).catch(function (err) {
       logLine("Send failed: " + (err.message || err));
+      fileProgressText.textContent = "Send failed: " + (err.message || err);
+      setTimeout(function () { fileProgressWrap.classList.add("hidden"); }, 2500);
     });
   });
   LinkSuite.addListener("fileReceived", function (data) {
@@ -201,7 +209,8 @@ document.addEventListener("DOMContentLoaded", function () {
     p.textContent = "Received: " + data.name;
     filesReceived.prepend(p);
     logLine("Received file from PC: " + data.name);
-    fileProgressWrap.classList.add("hidden");
+    fileProgressText.textContent = "Received " + data.name + ".";
+    setTimeout(function () { fileProgressWrap.classList.add("hidden"); }, 1500);
   });
 
   var fileProgressWrap = document.getElementById("fileProgressWrap");
@@ -331,7 +340,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
       var nameSpan = document.createElement("span");
       nameSpan.className = "fs-name";
-      nameSpan.textContent = (e.isDir ? "[dir] " : "") + e.name;
+      nameSpan.textContent = (e.isQuickAccess ? "★ " : e.isDir ? "[dir] " : "") + e.name;
       var sizeSpan = document.createElement("span");
       sizeSpan.className = "fs-size";
       sizeSpan.textContent = e.isDir ? "" : (e.size / 1024).toFixed(0) + " KB";
@@ -362,7 +371,7 @@ document.addEventListener("DOMContentLoaded", function () {
     LinkSuite.fsList({ path: path }).then(function (res) {
       if (!res.ok) { fsStatus.textContent = res.error || "Couldn't list that folder."; return; }
       fsPath = res.path;
-      fsCurrentPath.textContent = fsPath || "Drives";
+      fsCurrentPath.textContent = fsPath || "This PC";
       fsStatus.textContent = "";
       fsSetSelectMode(false);
       fsRenderEntries(res.entries);
