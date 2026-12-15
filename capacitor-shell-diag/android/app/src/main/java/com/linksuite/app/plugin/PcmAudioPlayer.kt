@@ -48,6 +48,7 @@ class PcmAudioPlayer(
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
         requestAudioFocus(attrs)
+        raiseStreamVolumeIfLow()
         val minBufferSize = AudioTrack.getMinBufferSize(sampleRate, channelConfig, AudioFormat.ENCODING_PCM_16BIT)
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(attrs)
@@ -67,6 +68,26 @@ class PcmAudioPlayer(
         // doesn't play back silently or near-silently.
         audioTrack?.setVolume(1.0f)
         audioTrack?.play()
+    }
+
+    // AudioTrack.setVolume(1.0f) above only sets this track's OWN gain, relative to whatever the
+    // phone's system stream volume already is - it cannot make sound audible if the user's actual
+    // media (or in-call, for earpiece mode) volume slider is low or at zero, which is a very common
+    // real-device state for a phone whose media volume has simply never been turned up. That almost
+    // certainly explains "bytes arrive, still no sound" surviving the per-track volume fix: raise the
+    // matching system stream to a reasonable floor so this feature is audible by default, the same way
+    // a VoIP call auto-raises in-call volume rather than relying on whatever it was left at.
+    private fun raiseStreamVolumeIfLow() {
+        val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            val stream = if (earpiece) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
+            val max = am.getStreamMaxVolume(stream)
+            val current = am.getStreamVolume(stream)
+            val floor = (max * 0.6f).toInt().coerceAtLeast(1)
+            if (current < floor) am.setStreamVolume(stream, floor, 0) // flags=0: no volume-UI popup
+        } catch (_: Exception) {
+            // Never let a volume-floor nicety block actual playback.
+        }
     }
 
     private fun requestAudioFocus(attrs: AudioAttributes) {
