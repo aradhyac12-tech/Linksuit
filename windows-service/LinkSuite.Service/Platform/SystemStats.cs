@@ -53,8 +53,35 @@ internal static class SystemStats
             // new, additive detail
             ["cpu"] = cpuInfo,
             ["gpu"] = await Task.Run(SampleGpu),
-            ["disk"] = await Task.Run(SampleDisk)
+            ["disk"] = await Task.Run(SampleDisk),
+            ["battery"] = SampleBattery()
         };
+    }
+
+    // Win32_Battery only returns a row on machines that actually have one (laptops/tablets); a
+    // desktop PC legitimately has no battery at all, which is different from "couldn't read it" -
+    // available:false covers both, same pattern as gpu/disk above, so the phone side doesn't need to
+    // guess which case it is.
+    private static JsonObject SampleBattery()
+    {
+        var result = new JsonObject { ["available"] = false };
+        try
+        {
+            using var searcher = new ManagementObjectSearcher("select EstimatedChargeRemaining, BatteryStatus from Win32_Battery");
+            foreach (ManagementObject mo in searcher.Get())
+            {
+                var pct = Convert.ToInt32(mo["EstimatedChargeRemaining"] ?? 0);
+                var status = Convert.ToInt32(mo["BatteryStatus"] ?? 0);
+                // BatteryStatus per WMI docs: 1=discharging, 2=on AC/charging-not-draining, 6=charging, 7=charging+high, 8=charging+low, 9=charging+critical.
+                var charging = status is 2 or 6 or 7 or 8 or 9;
+                result["available"] = true;
+                result["percent"] = Math.Clamp(pct, 0, 100);
+                result["charging"] = charging;
+                break; // first battery is enough for a companion-app display
+            }
+        }
+        catch (Exception ex) { Log.Info($"Stats: battery unavailable ({ex.Message})"); }
+        return result;
     }
 
     private static double SampleCpu()
