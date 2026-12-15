@@ -989,6 +989,17 @@ document.addEventListener("DOMContentLoaded", function () {
   LinkSuite.addListener("micFrameReceived", function (data) {
     micStatus.textContent = "Listening (received " + data.bytes + "-byte frame)";
   });
+  document.getElementById("micDiagnoseBtn").addEventListener("click", function () {
+    var out = document.getElementById("micDiagnoseResult");
+    out.textContent = "Checking...";
+    LinkSuite.micDiagnose().then(function (d) {
+      if (d.note) { out.textContent = d.note; return; }
+      out.textContent = d.diagnosis + " (frames=" + d.framesFed + ", bytes=" + d.bytesFed +
+        ", playing=" + d.trackPlaying + ", volume=" + d.systemStreamVolume + "/" + d.systemStreamMaxVolume + ")";
+    }).catch(function (err) {
+      out.textContent = "Couldn't check: " + (err.message || err);
+    });
+  });
 
   // ---- Call-aware auto-mute ----
   var callStateBtn = document.getElementById("callStateBtn");

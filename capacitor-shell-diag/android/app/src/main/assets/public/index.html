@@ -149,9 +149,18 @@
 
     <section class="card">
       <h2>PC unlock with this phone</h2>
-      <p class="hint">Registers this phone's fingerprint/face to unlock your PC's lock screen. You
-        also need to do "Set up phone unlock" once in the PC's tray menu to save the Windows
-        password it hands over after your phone approves.</p>
+      <p class="hint"><strong>Not usable yet - here's exactly what works today and what doesn't.</strong></p>
+      <p class="hint">This button only registers this phone's fingerprint/face key and saves it to the
+        PC - that part works now. It does <strong>not</strong> yet put anything on your PC's actual
+        lock screen: that needs a separate native Windows component that hasn't been built (it has to
+        be compiled and installed on the PC itself with Visual Studio - it can't be shipped inside this
+        app). Until that's built, tapping this button or the PC's "Set up phone unlock" tray item saves
+        things correctly, but there is no "Unlock with LinkSuite" tile to tap at your lock screen yet.</p>
+      <p class="hint">Setup order: 1) tap "Set up phone unlock" below (no prompt appears - it's just
+        generating a key in the background). 2) On the PC, use the tray menu's "Set up phone unlock"
+        to save your Windows password (prompts the normal Windows credential dialog). Your fingerprint
+        prompt will only appear later, at the actual lock screen, once the PC-side component above
+        exists.</p>
       <button id="pcUnlockSetupBtn">Set up phone unlock</button>
       <p class="hint" id="pcUnlockStatus"></p>
     </section>
@@ -272,6 +281,8 @@
         </select>
       </label>
       <p class="hint" id="micStatus"></p>
+      <button id="micDiagnoseBtn" class="secondary">Why no audio?</button>
+      <p class="hint" id="micDiagnoseResult"></p>
     </section>
 
     <section class="card">

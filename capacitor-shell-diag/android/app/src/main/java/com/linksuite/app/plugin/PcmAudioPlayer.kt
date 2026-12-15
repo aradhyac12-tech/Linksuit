@@ -32,6 +32,35 @@ class PcmAudioPlayer(
     private val channelConfig = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
     private var audioTrack: AudioTrack? = null
     private var focusRequest: android.media.AudioFocusRequest? = null
+    @Volatile private var framesFed = 0
+    @Volatile private var bytesFed = 0L
+
+    /// Everything the "why is there no audio" diagnostic (LinkSuitePlugin.micDiagnose) needs to tell
+    /// an actual cause apart from "unknown, try again": whether a track exists and is really in
+    /// PLAYSTATE_PLAYING (not just that .play() was called without throwing), the system stream
+    /// volume LinkSuite doesn't control by itself, whether do-not-disturb is likely muting it, and how
+    /// much data has actually reached this player - so "frames=0" vs "frames=1400, still silent"
+    /// point at completely different problems (nothing arriving vs. a device/routing issue).
+    @Synchronized
+    fun diagnose(): org.json.JSONObject {
+        val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val stream = if (earpiece) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
+        val result = org.json.JSONObject()
+        result.put("trackExists", audioTrack != null)
+        result.put("trackPlaying", audioTrack?.playState == AudioTrack.PLAYSTATE_PLAYING)
+        result.put("trackState", audioTrack?.state) // STATE_INITIALIZED (1) vs STATE_UNINITIALIZED (0) - the latter means construction itself silently failed
+        result.put("hasAudioFocus", focusRequest != null)
+        result.put("systemStreamVolume", am?.getStreamVolume(stream) ?: -1)
+        result.put("systemStreamMaxVolume", am?.getStreamMaxVolume(stream) ?: -1)
+        result.put("ringerMode", am?.ringerMode) // RINGER_MODE_SILENT (0) commonly ducks media too on some OEM skins
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            result.put("doNotDisturbActive", am?.currentInterruptionFilter != android.media.AudioManager.INTERRUPTION_FILTER_ALL)
+        }
+        result.put("usingEarpiece", earpiece)
+        result.put("framesFed", framesFed)
+        result.put("bytesFed", bytesFed)
+        return result
+    }
 
     @Synchronized
     fun setEarpiece(value: Boolean) {
@@ -108,6 +137,8 @@ class PcmAudioPlayer(
     @Synchronized
     fun feed(pcm: ByteArray) {
         audioTrack?.write(pcm, 0, pcm.size)
+        framesFed++
+        bytesFed += pcm.size
     }
 
     @Synchronized

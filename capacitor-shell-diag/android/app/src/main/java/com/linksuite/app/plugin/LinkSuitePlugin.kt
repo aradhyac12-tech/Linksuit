@@ -1807,6 +1807,35 @@ class LinkSuitePlugin : Plugin() {
         opusPlayer = null
     }
 
+    @PluginMethod
+    fun micDiagnose(call: PluginCall) {
+        val player = pcmPlayer
+        if (player == null) {
+            val ret = JSObject()
+            ret.put("trackExists", false)
+            ret.put("note", "No mic stream is active right now - start listening on the PC first, then run this.")
+            call.resolve(ret)
+            return
+        }
+        val diag = player.diagnose()
+        val ret = JSObject()
+        val keys = diag.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            ret.put(k, diag.get(k))
+        }
+        // Give a plain-language best guess alongside the raw numbers, since most people asking "why
+        // is there no sound" want a sentence, not a table to interpret themselves.
+        ret.put("diagnosis", when {
+            diag.getInt("framesFed") == 0 -> "No audio data has reached the player at all yet - this is a connection/streaming problem, not a volume problem. Wait a few seconds after starting the mic and run this again."
+            !diag.getBoolean("trackPlaying") -> "Audio is arriving, but the player never actually entered the playing state - this points at a device-specific AudioTrack failure. Please share this diagnosis so it can be investigated further."
+            diag.getInt("systemStreamVolume") == 0 -> "Audio is arriving and playing, but this phone's own ${if (diag.getBoolean("usingEarpiece")) "call" else "media"} volume is at zero - turn it up with the volume buttons while LinkSuite is in the foreground."
+            diag.optBoolean("doNotDisturbActive", false) -> "Do Not Disturb is on and may be silently muting this - check your phone's Do Not Disturb / Focus mode settings."
+            else -> "Everything here looks normal (audio arriving, track playing, volume above zero) - if it's still silent, it may be a specific-device quirk; please share this diagnosis."
+        })
+        call.resolve(ret)
+    }
+
     private fun handleAudioEnvelope(peer: PairedPeer, envelope: JSONObject) {
         if (envelope.getString("type") == "audio.mic.error") {
             val error = JSObject()
