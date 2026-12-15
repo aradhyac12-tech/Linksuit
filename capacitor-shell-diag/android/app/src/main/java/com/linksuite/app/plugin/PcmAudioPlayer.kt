@@ -54,7 +54,12 @@ class PcmAudioPlayer(
         result.put("systemStreamMaxVolume", am?.getStreamMaxVolume(stream) ?: -1)
         result.put("ringerMode", am?.ringerMode) // RINGER_MODE_SILENT (0) commonly ducks media too on some OEM skins
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-            result.put("doNotDisturbActive", am?.currentInterruptionFilter != android.media.AudioManager.INTERRUPTION_FILTER_ALL)
+            // The do-not-disturb interruption filter lives on NotificationManager, not AudioManager -
+            // this previously referenced a nonexistent AudioManager.currentInterruptionFilter, which
+            // is a Kotlin compile error (caught by actually building this, not just balance-checking
+            // braces - fixed here to use the correct API).
+            val nm = context?.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            result.put("doNotDisturbActive", nm?.currentInterruptionFilter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL)
         }
         result.put("usingEarpiece", earpiece)
         result.put("framesFed", framesFed)
