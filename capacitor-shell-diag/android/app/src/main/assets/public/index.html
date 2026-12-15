@@ -300,6 +300,13 @@
       <label>Meeting link<input id="meetingUrl" type="text" placeholder="https://zoom.us/j/..." autocapitalize="off" autocorrect="off" /></label>
       <button id="meetingOpenBtn">Open on PC</button>
       <p class="hint" id="meetingStatus"></p>
+
+      <hr class="card-divider" />
+      <p class="hint"><strong>Zoom auto-join</strong> - schedule a time. The PC will open the link, mute camera &amp; mic (Zoom's own Alt+A / Alt+V shortcuts), then send a screenshot here automatically so you can check it joined.</p>
+      <label>Join at<input id="zoomJoinAt" type="datetime-local" /></label>
+      <button id="zoomScheduleBtn" class="secondary">Schedule auto-join</button>
+      <p class="hint" id="zoomScheduleStatus"></p>
+      <div id="zoomSchedules"></div>
     </section>
 
   </div>

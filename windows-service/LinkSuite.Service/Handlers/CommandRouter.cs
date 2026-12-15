@@ -66,6 +66,17 @@ internal sealed class CommandRouter
                     await OnMeetingOpen(conn, env);
                     break;
 
+                case "zoom.schedule":
+                    await OnZoomSchedule(conn, env);
+                    break;
+                case "zoom.cancel":
+                {
+                    var id = env.Payload.GetString("scheduleId") ?? "";
+                    var cancelled = Services.Zoom.Cancel(id);
+                    await conn.TrySendAsync("zoom.cancel.result", new JsonObject { ["ok"] = cancelled }, env.Id);
+                    break;
+                }
+
                 case "call.state":
                     Services.CallMute.OnCallState(env.Payload.GetString("state") ?? "idle");
                     break;
@@ -683,6 +694,35 @@ internal sealed class CommandRouter
             }
         }
         await conn.TrySendAsync("meeting.open.result", result);
+    }
+
+    private static async Task OnZoomSchedule(PeerConnection conn, Envelope env)
+    {
+        var url = (env.Payload.GetString("url") ?? "").Trim();
+        var joinAtIso = env.Payload.GetString("joinAtUtc") ?? "";
+        JsonObject result;
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            result = new JsonObject { ["ok"] = false, ["error"] = "Only http(s) meeting links are supported." };
+        }
+        else if (!DateTimeOffset.TryParse(joinAtIso, null,
+                     System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+                     out var joinAt))
+        {
+            result = new JsonObject { ["ok"] = false, ["error"] = "Invalid date/time." };
+        }
+        else if (joinAt <= DateTimeOffset.UtcNow)
+        {
+            result = new JsonObject { ["ok"] = false, ["error"] = "That time has already passed." };
+        }
+        else
+        {
+            var schedule = Services.Zoom.Add(joinAt, uri.AbsoluteUri);
+            result = new JsonObject { ["ok"] = true, ["scheduleId"] = schedule.Id, ["joinAtUtc"] = schedule.JoinAtUtc.ToString("o") };
+        }
+
+        await conn.TrySendAsync("zoom.schedule.result", result, env.Id);
     }
 
     // ---------------------------------------------------------------- power

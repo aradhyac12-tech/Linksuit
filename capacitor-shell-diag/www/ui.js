@@ -13,7 +13,7 @@
   var tabs = ["Home", "Share", "Media", "Remote Control", "Task Manager", "Tools", "Logs"];
   var byTitle = { "Clipboard sync": "Share", "Files": "Share", "Browse PC files": "Share", "PC screenshot": "Share",
     "PC webcam": "Media", "PC microphone": "Media", "Media controls": "Media",
-    "Share this phone's screen": "Media", "Watch PC's screen": "Media",
+    "Share this phone's screen": "Media", "Watch PC's screen": "Media", "Open meeting on PC": "Media",
     "Remote mouse & keyboard": "Remote Control",
     "PC system stats": "Task Manager", "PC apps": "Task Manager", "PC services": "Task Manager",
     "Terminal": "Tools", "Connection diagnostic": "Tools" };

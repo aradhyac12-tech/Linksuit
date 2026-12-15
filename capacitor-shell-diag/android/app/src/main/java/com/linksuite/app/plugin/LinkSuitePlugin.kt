@@ -181,6 +181,8 @@ class LinkSuitePlugin : Plugin() {
 
     // One meeting-open request, and one stats request, in flight at a time.
     private var pendingMeetingCall: PluginCall? = null
+    private var pendingZoomScheduleCall: PluginCall? = null
+    private var pendingZoomCancelCall: PluginCall? = null
     private var pendingStatsCall: PluginCall? = null
     private var pendingTerminalCall: PluginCall? = null
 
@@ -493,6 +495,7 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("webcam") { envelope -> handleWebcamEnvelope(peer, envelope) }
         client.onMessage("audio") { envelope -> handleAudioEnvelope(peer, envelope) }
         client.onMessage("meeting") { envelope -> handleMeetingEnvelope(envelope) }
+        client.onMessage("zoom") { envelope -> handleZoomEnvelope(envelope) }
         client.onMessage("stats") { envelope -> handleStatsEnvelope(envelope) }
         client.onMessage("terminal") { envelope -> handleTerminalEnvelope(envelope) }
         client.onMessage("power") { envelope -> handlePowerEnvelope(envelope) }
@@ -1529,24 +1532,33 @@ class LinkSuitePlugin : Plugin() {
             call.reject("No image data")
             return
         }
+        val name = savePngToDownloads(base64, "linksuite-screenshot")
+        if (name == null) {
+            call.reject("Could not create download entry")
+            return
+        }
+        val ret = JSObject()
+        ret.put("status", "saved")
+        ret.put("name", name)
+        call.resolve(ret)
+    }
+
+    /// Shared by the manual "Save screenshot" button and the automatic Zoom auto-join screenshot
+    /// (handleZoomEnvelope below) - same MediaStore/Downloads write either way, just a different
+    /// file name prefix and no PluginCall to resolve for the automatic path. Returns the saved file
+    /// name, or null if the MediaStore insert failed.
+    private fun savePngToDownloads(base64: String, namePrefix: String): String? {
         val bytes = android.util.Base64.decode(base64, android.util.Base64.NO_WRAP)
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        val name = "linksuite-screenshot-${System.currentTimeMillis()}.png"
+        val name = "$namePrefix-${System.currentTimeMillis()}.png"
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, "image/png")
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/LinkSuite")
         }
-        val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-        if (uri == null) {
-            call.reject("Could not create download entry")
-            return
-        }
+        val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
         context.contentResolver.openOutputStream(uri)?.use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
-        val ret = JSObject()
-        ret.put("status", "saved")
-        ret.put("name", name)
-        call.resolve(ret)
+        return name
     }
 
     // ---- Webcam viewer (ports WebcamActivity's stream-open flow) ----
@@ -1980,6 +1992,92 @@ class LinkSuitePlugin : Plugin() {
             ret.put("error", payload.optString("error", "unknown error"))
         }
         call.resolve(ret)
+    }
+
+    // ---- Zoom scheduled auto-join ----
+    // Schedule a meeting link to be opened on the PC at a future time, with camera/mic muted and a
+    // screenshot afterwards (LinkSuite.Service.Platform.ZoomAutomationService does the actual work).
+    // zoom.join.result arrives unprompted, whenever the PC fires - not in response to any call from
+    // here - so it's handled separately below from the request/response calls.
+
+    @PluginMethod
+    fun scheduleZoomJoin(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        val url = call.getString("url")
+        val joinAtUtc = call.getString("joinAtUtc") // ISO-8601, e.g. from JS Date#toISOString()
+        if (url.isNullOrBlank() || joinAtUtc.isNullOrBlank()) {
+            call.reject("url and joinAtUtc are required")
+            return
+        }
+        pendingZoomScheduleCall = call
+        client.send("zoom.schedule", JSONObject().put("url", url).put("joinAtUtc", joinAtUtc))
+    }
+
+    @PluginMethod
+    fun cancelZoomJoin(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        val scheduleId = call.getString("scheduleId")
+        if (scheduleId.isNullOrBlank()) {
+            call.reject("scheduleId is required")
+            return
+        }
+        pendingZoomCancelCall = call
+        client.send("zoom.cancel", JSONObject().put("scheduleId", scheduleId))
+    }
+
+    private fun handleZoomEnvelope(envelope: JSONObject) {
+        when (envelope.getString("type")) {
+            "zoom.schedule.result" -> {
+                val call = pendingZoomScheduleCall ?: return
+                pendingZoomScheduleCall = null
+                val payload = envelope.getJSONObject("payload")
+                val ret = JSObject()
+                ret.put("ok", payload.optBoolean("ok", false))
+                if (payload.optBoolean("ok", false)) {
+                    ret.put("scheduleId", payload.optString("scheduleId"))
+                    ret.put("joinAtUtc", payload.optString("joinAtUtc"))
+                } else {
+                    ret.put("error", payload.optString("error", "unknown error"))
+                }
+                call.resolve(ret)
+            }
+            "zoom.cancel.result" -> {
+                val call = pendingZoomCancelCall ?: return
+                pendingZoomCancelCall = null
+                val payload = envelope.getJSONObject("payload")
+                call.resolve(JSObject().put("ok", payload.optBoolean("ok", false)))
+            }
+            "zoom.join.result" -> {
+                // Unprompted - the PC fires this on its own schedule, not in response to a call from
+                // here. Save the screenshot (if any) straight to Downloads, same as the manual
+                // "Save screenshot" button, without the user having to do anything, then tell the
+                // WebView so it can show what happened.
+                val payload = envelope.getJSONObject("payload")
+                val ok = payload.optBoolean("ok", false)
+                val data = JSObject()
+                data.put("scheduleId", payload.optString("scheduleId"))
+                data.put("ok", ok)
+                if (ok) {
+                    val screenshotBase64 = payload.optString("screenshot", "")
+                    if (screenshotBase64.isNotEmpty()) {
+                        val name = savePngToDownloads(screenshotBase64, "linksuite-zoom-autojoin")
+                        data.put("savedAs", name)
+                    }
+                    if (payload.has("note")) data.put("note", payload.optString("note"))
+                } else {
+                    data.put("error", payload.optString("error", "unknown error"))
+                }
+                notifyListeners("zoomAutoJoinResult", data)
+            }
+        }
     }
 
     // ---- PC system stats (ports StatsActivity.kt) ----

@@ -335,6 +335,29 @@ canvas { display: block; width: 100%; height: 160px; margin: 10px 0 6px; }
 
 .stat-grid p { margin: 0 0 4px; }
 
+.card-divider { border: none; border-top: 1px solid var(--border); margin: 14px 0 10px; }
+.zoom-schedule-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+  font-size: 0.82rem;
+  border-bottom: 1px solid var(--border);
+}
+.zoom-schedule-row:last-child { border-bottom: none; }
+.zoom-schedule-row > span:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.zoom-schedule-row .zoom-schedule-time { font-weight: 600; }
+.zoom-schedule-row .zoom-schedule-status { color: var(--text-muted); font-size: 0.76rem; }
+.zoom-schedule-row button {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: auto;
+  padding: 6px 10px;
+  margin: 0;
+  font-size: 0.74rem;
+}
+
 .drive-row {
   display: flex;
   align-items: center;

@@ -36,6 +36,8 @@ internal static class Program
         Services.Ui = new UiHost();
         Services.PcUnlock = new PcUnlockService();
         Services.PcUnlock.Start();
+        Services.Zoom = new ZoomAutomationService();
+        Services.Zoom.Start();
 
         try
         {

@@ -1039,6 +1039,73 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
+  // ---- Zoom scheduled auto-join ----
+  var zoomScheduleStatus = document.getElementById("zoomScheduleStatus");
+  var zoomSchedulesEl = document.getElementById("zoomSchedules");
+  var zoomSchedules = []; // client-side list for display only - the PC is the source of truth
+
+  function renderZoomSchedules() {
+    zoomSchedulesEl.innerHTML = zoomSchedules.map(function (s) {
+      var time = new Date(s.joinAtUtc).toLocaleString();
+      return '<div class="zoom-schedule-row" data-id="' + s.id + '">' +
+        '<span><span class="zoom-schedule-time">' + time + '</span>' +
+        '<span class="zoom-schedule-status">' + s.status + '</span></span>' +
+        (s.status === "pending" ? '<button class="secondary zoom-cancel-btn">Cancel</button>' : '') +
+        '</div>';
+    }).join("") || '<p class="hint">No scheduled joins.</p>';
+
+    Array.prototype.forEach.call(zoomSchedulesEl.querySelectorAll(".zoom-cancel-btn"), function (btn) {
+      btn.addEventListener("click", function () {
+        var id = btn.closest(".zoom-schedule-row").dataset.id;
+        LinkSuite.cancelZoomJoin({ scheduleId: id }).then(function (res) {
+          if (res.ok) {
+            zoomSchedules = zoomSchedules.filter(function (s) { return s.id !== id; });
+            renderZoomSchedules();
+            logLine("Zoom auto-join cancelled.");
+          }
+        });
+      });
+    });
+  }
+
+  document.getElementById("zoomScheduleBtn").addEventListener("click", function () {
+    var url = document.getElementById("meetingUrl").value;
+    var when = document.getElementById("zoomJoinAt").value; // "YYYY-MM-DDTHH:mm" in local time
+    if (!url) { zoomScheduleStatus.textContent = "Enter a meeting link above first."; return; }
+    if (!when) { zoomScheduleStatus.textContent = "Pick a date and time."; return; }
+    var joinAtUtc = new Date(when).toISOString();
+    zoomScheduleStatus.textContent = "Scheduling...";
+    LinkSuite.scheduleZoomJoin({ url: url, joinAtUtc: joinAtUtc }).then(function (res) {
+      if (res.ok) {
+        zoomScheduleStatus.textContent = "Scheduled.";
+        zoomSchedules.push({ id: res.scheduleId, joinAtUtc: res.joinAtUtc, status: "pending" });
+        renderZoomSchedules();
+        logLine("Zoom auto-join scheduled for " + new Date(res.joinAtUtc).toLocaleString() + ".");
+      } else {
+        zoomScheduleStatus.textContent = "Failed: " + res.error;
+      }
+    }).catch(function (err) {
+      zoomScheduleStatus.textContent = "Failed: " + (err.message || err);
+    });
+  });
+
+  LinkSuite.addListener("zoomAutoJoinResult", function (data) {
+    zoomSchedules = zoomSchedules.map(function (s) {
+      if (s.id !== data.scheduleId) return s;
+      return Object.assign({}, s, { status: data.ok ? "joined" : "failed" });
+    });
+    renderZoomSchedules();
+    if (data.ok) {
+      var msg = "Zoom auto-join: joined" + (data.savedAs ? " - screenshot saved to Downloads (" + data.savedAs + ")" : "") +
+        (data.note ? ". " + data.note : ".");
+      logLine(msg);
+    } else {
+      logLine("Zoom auto-join failed: " + data.error);
+    }
+  });
+
+  renderZoomSchedules();
+
   // ---- PC system stats ----
   var statsResult = document.getElementById("statsResult");
   var statsSummary = document.getElementById("statsSummary");
