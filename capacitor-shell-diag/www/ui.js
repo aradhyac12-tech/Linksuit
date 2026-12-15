@@ -5,10 +5,16 @@
   // is exactly what was asked for: one place for "what's using my PC right now", with one search
   // box across all of it. Terminal and the connection diagnostic aren't task-manager-shaped things,
   // so they stay behind in a (now smaller) Tools tab.
-  var tabs = ["Home", "Share", "Media", "Task Manager", "Tools", "Logs"];
+  // "Remote Control" is its own tab now (it used to be one more card buried inside Media, below the
+  // webcam/screen-share controls) - mouse + keyboard is a different kind of thing from "watch/share a
+  // video feed" and deserved its own place rather than requiring a scroll past Media's other cards.
+  // That's one more tab than before, so the bottom bar below is now horizontally scrollable instead
+  // of trying to squeeze every label into the screen width - see the nav-building code further down.
+  var tabs = ["Home", "Share", "Media", "Remote Control", "Task Manager", "Tools", "Logs"];
   var byTitle = { "Clipboard sync": "Share", "Files": "Share", "Browse PC files": "Share", "PC screenshot": "Share",
     "PC webcam": "Media", "PC microphone": "Media", "Media controls": "Media",
-    "Share this phone's screen": "Media", "Watch PC's screen": "Media", "Remote mouse & keyboard": "Media",
+    "Share this phone's screen": "Media", "Watch PC's screen": "Media",
+    "Remote mouse & keyboard": "Remote Control",
     "PC system stats": "Task Manager", "PC apps": "Task Manager", "PC services": "Task Manager",
     "Terminal": "Tools", "Connection diagnostic": "Tools" };
 
@@ -45,8 +51,15 @@
   function show(name) {
     current = name;
     cards.forEach(function (c) { c.classList.toggle("off-tab", c.dataset.tab !== name); });
-    Array.prototype.forEach.call(nav.children, function (b) { b.classList.toggle("active", b.textContent === name); });
-    var needsPc = name === "Share" || name === "Media" || name === "Task Manager";
+    Array.prototype.forEach.call(nav.children, function (b) {
+      var isActive = b.textContent === name;
+      b.classList.toggle("active", isActive);
+      // The nav scrolls horizontally now (7 tabs don't fit at a readable size otherwise) - keep the
+      // active tab in view whenever it's switched programmatically, not just by the user scrolling
+      // to it and tapping.
+      if (isActive && b.scrollIntoView) b.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    });
+    var needsPc = name === "Share" || name === "Media" || name === "Remote Control" || name === "Task Manager";
     offline.classList.toggle("off-tab", !(needsPc && connected.classList.contains("hidden")));
     window.scrollTo(0, 0);
     // Load the apps/services lists the first time the tab is actually opened, rather than leaving

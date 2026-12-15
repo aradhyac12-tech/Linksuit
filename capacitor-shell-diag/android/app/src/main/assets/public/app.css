@@ -287,15 +287,24 @@ nav {
   border-radius: 18px;
   padding: 6px;
   gap: 2px;
+  /* More tabs than fit comfortably at flex:1 (Remote Control added alongside Task Manager) -
+     scroll horizontally instead of squeezing every label to the point of wrapping/overlapping. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
 }
+nav::-webkit-scrollbar { display: none; }
 nav button {
-  flex: 1;
+  flex: 0 0 auto;
+  min-width: 78px;
   margin: 0;
-  padding: 10px 0;
+  padding: 10px 12px;
   background: transparent;
   color: var(--text-muted);
   font-size: 0.74rem;
   font-weight: 600;
+  white-space: nowrap;
   border-radius: 13px;
   transition: background 0.15s ease, color 0.15s ease;
 }

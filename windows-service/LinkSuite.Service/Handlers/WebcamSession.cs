@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using LinkSuite.Service.Core;
+using LinkSuite.Service.Platform;
 using OpenCvSharp;
 
 namespace LinkSuite.Service.Handlers;
@@ -12,7 +13,11 @@ internal sealed class WebcamSession : IDisposable
     // no per-line size cap to stay under here - the LAN link has plenty of headroom for this.
     private const int MaxWidth = 1280;
     private const int Fps = 20;
-    private const int JpegQuality = 90;
+    // 90 was a fixed value regardless of whether the PC could actually keep up with 20fps; on a slow
+    // or busy machine that risks the pump quietly falling behind with no attempt to recover. Floor of
+    // 60 still looks clean for a webcam feed (much less detail-sensitive than desktop text), ceiling
+    // of 95 is a touch above the old fixed value for a PC with room to spare.
+    private static readonly AdaptiveQuality Quality = new(min: 60, max: 95, start: 90);
 
     private readonly VideoCapture _cap;
     private readonly CancellationTokenSource _cts = new();
@@ -82,7 +87,6 @@ internal sealed class WebcamSession : IDisposable
     {
         using var frame = new Mat();
         using var small = new Mat();
-        var encode = new[] { new ImageEncodingParam(ImwriteFlags.JpegQuality, JpegQuality) };
         var clock = Stopwatch.StartNew();
         var misses = 0;
 
@@ -105,10 +109,14 @@ internal sealed class WebcamSession : IDisposable
                 source = small;
             }
 
+            // Rebuilt every frame because Quality.Current can change frame to frame - a tiny allocation
+            // next to a camera read + JPEG encode, not worth caching.
+            var encode = new[] { new ImageEncodingParam(ImwriteFlags.JpegQuality, Quality.Current) };
             Cv2.ImEncode(".jpg", source, out var jpeg, encode);
             StreamServer.WriteFrame(stream, StreamServer.TypeWebcamJpeg, jpeg);
 
             var wait = 1000 / Fps - (int)(clock.ElapsedMilliseconds - started);
+            Quality.Report(wait);
             if (wait > 0) Thread.Sleep(wait);
         }
     }

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using LinkSuite.Service.Core;
+using LinkSuite.Service.Platform;
 
 namespace LinkSuite.Service.Handlers;
 
@@ -17,7 +18,13 @@ internal sealed class ScreenShareSession : IDisposable
     // to stay bandwidth-reasonable - this is meant to feel like watching the PC, not gaming on it.
     private const int MaxWidth = 1280;
     private const int Fps = 10;
-    private const long JpegQuality = 55L;
+    // Starting point only now - JpegQuality used to be a fixed 55 regardless of whether the PC could
+    // keep up; AdaptiveQuality below raises this when frames are comfortably meeting the frame-rate
+    // budget and drops it immediately if they start running behind, so quality only goes up when it
+    // genuinely doesn't cost any speed. Range chosen so the floor still looks like a usable screen
+    // share (40) and the ceiling (80) is clearly sharper than the old fixed value without turning a
+    // desktop frame's file size unreasonably large.
+    private static readonly AdaptiveQuality Quality = new(min: 40, max: 80, start: 55);
 
     private static readonly ImageCodecInfo JpegEncoder =
         ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
@@ -76,8 +83,6 @@ internal sealed class ScreenShareSession : IDisposable
         var outH = (int)Math.Round(_bounds.Height * scale);
         using var full = new Bitmap(_bounds.Width, _bounds.Height, PixelFormat.Format32bppArgb);
         using var small = scale < 1.0 ? new Bitmap(outW, outH, PixelFormat.Format32bppArgb) : null;
-        using var encodeParams = new EncoderParameters(1);
-        encodeParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, JpegQuality);
         var clock = Stopwatch.StartNew();
         var misses = 0;
 
@@ -109,11 +114,18 @@ internal sealed class ScreenShareSession : IDisposable
                 source = small;
             }
 
-            using var ms = new MemoryStream();
-            source.Save(ms, JpegEncoder, encodeParams);
-            StreamServer.WriteFrame(stream, StreamServer.TypeScreenJpeg, ms.ToArray());
+            // Rebuilt every frame because Quality.Current can change frame to frame - this is a tiny
+            // allocation next to a full screen grab + JPEG encode, not worth caching.
+            using (var encodeParams = new EncoderParameters(1))
+            {
+                encodeParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)Quality.Current);
+                using var ms = new MemoryStream();
+                source.Save(ms, JpegEncoder, encodeParams);
+                StreamServer.WriteFrame(stream, StreamServer.TypeScreenJpeg, ms.ToArray());
+            }
 
             var wait = 1000 / Fps - (int)(clock.ElapsedMilliseconds - started);
+            Quality.Report(wait);
             if (wait > 0) Thread.Sleep(wait);
         }
     }
