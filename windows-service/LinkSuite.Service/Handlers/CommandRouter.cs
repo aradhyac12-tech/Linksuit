@@ -20,6 +20,21 @@ internal sealed class CommandRouter
                     await OnClipboardPush(env);
                     break;
 
+                case "pcunlock.setup":
+                {
+                    var publicKey = env.Payload.GetString("publicKey");
+                    if (!string.IsNullOrEmpty(publicKey)) Services.Devices.SetUnlockPublicKey(conn.Device.Id, publicKey);
+                    break;
+                }
+                case "pcunlock.response":
+                {
+                    var requestId = env.Payload.GetString("requestId");
+                    var signature = env.Payload.GetString("signature");
+                    if (!string.IsNullOrEmpty(requestId) && !string.IsNullOrEmpty(signature))
+                        Services.PcUnlock.OnResponse(requestId, signature);
+                    break;
+                }
+
                 case "file.offer":
                     await OnFileOffer(conn, env);
                     break;

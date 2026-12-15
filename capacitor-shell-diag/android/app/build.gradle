@@ -62,6 +62,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.media:media:1.7.0" // MediaSessionCompat + NotificationCompat.MediaStyle for now-playing
+    implementation "androidx.biometric:biometric:1.1.0" // BiometricPrompt for PC-unlock challenge signing
     // Same QR scanner the native LinkSuite app uses to read the PC tray's
     // pairing QR (see android-app/app/build.gradle.kts) - lets pairing read
     // host/port/code from the QR instead of the user typing the PC's IP.

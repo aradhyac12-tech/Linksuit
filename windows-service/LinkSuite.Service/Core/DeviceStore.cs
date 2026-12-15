@@ -11,6 +11,12 @@ internal sealed class PairedDevice
     public string TokenHash { get; set; } = "";
     public DateTimeOffset PairedAt { get; set; }
     public DateTimeOffset? LastSeen { get; set; }
+
+    /// <summary>Base64 DER (X.509 SubjectPublicKeyInfo) of this phone's PC-unlock EC public key,
+    /// set once via "pcunlock.setup". Null until the phone has run its "Set up phone unlock" step.
+    /// The matching private key never leaves the phone's Android Keystore and is gated behind that
+    /// phone's own biometric prompt - the PC only ever sees signatures, never the key itself.</summary>
+    public string? UnlockPublicKeyDer { get; set; }
 }
 
 /// <summary>
@@ -44,7 +50,8 @@ internal sealed class DeviceStore
     {
         lock (_gate) return _devices.Select(d => new PairedDevice
         {
-            Id = d.Id, Name = d.Name, TokenHash = d.TokenHash, PairedAt = d.PairedAt, LastSeen = d.LastSeen
+            Id = d.Id, Name = d.Name, TokenHash = d.TokenHash, PairedAt = d.PairedAt, LastSeen = d.LastSeen,
+            UnlockPublicKeyDer = d.UnlockPublicKeyDer
         }).ToList();
     }
 
@@ -85,6 +92,20 @@ internal sealed class DeviceStore
                     match = d;
             }
             return match;
+        }
+    }
+
+    /// <summary>Records the EC public key a phone generated for PC unlock. Overwrites any previous
+    /// key for that device (e.g. if the phone's keystore key was invalidated by a biometric change
+    /// and it re-ran setup) - there is deliberately only ever one current key per device.</summary>
+    public void SetUnlockPublicKey(string id, string publicKeyDer)
+    {
+        lock (_gate)
+        {
+            var d = _devices.FirstOrDefault(x => x.Id == id);
+            if (d == null) return;
+            d.UnlockPublicKeyDer = publicKeyDer;
+            SaveLocked();
         }
     }
 

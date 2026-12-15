@@ -19,5 +19,6 @@ internal static class Services
     public static CommandRouter Router = null!;
     public static UiHost Ui = null!;
     public static TrayHost Tray = null!;
+    public static PcUnlockService PcUnlock = null!;
     public static readonly CallMute CallMute = new();
 }

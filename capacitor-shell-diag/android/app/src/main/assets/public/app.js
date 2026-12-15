@@ -1067,6 +1067,19 @@ document.addEventListener("DOMContentLoaded", function () {
     logLine("Stopped watching PC stats.");
   });
 
+  document.getElementById("pcUnlockSetupBtn").addEventListener("click", function () {
+    var btn = document.getElementById("pcUnlockSetupBtn");
+    var status = document.getElementById("pcUnlockStatus");
+    btn.disabled = true;
+    status.textContent = "Setting up...";
+    LinkSuite.pcUnlockSetup().then(function () {
+      status.textContent = "Done - this phone can now be asked to approve a PC unlock. " +
+        "Make sure you've also done \"Set up phone unlock\" in the PC's tray menu.";
+    }).catch(function (err) {
+      status.textContent = "Failed: " + (err.message || err);
+    }).finally(function () { btn.disabled = false; });
+  });
+
   var terminalCommand = document.getElementById("terminalCommand");
   var terminalOutput = document.getElementById("terminalOutput");
   var terminalRunBtn = document.getElementById("terminalRunBtn");

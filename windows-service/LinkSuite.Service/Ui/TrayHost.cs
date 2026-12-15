@@ -74,6 +74,19 @@ internal sealed class TrayHost : IDisposable
             using var form = new TurnSettingsForm();
             form.ShowDialog();
         });
+        _menu.Items.Add(PcUnlockStore.HasCredential ? "Change phone-unlock password..." : "Set up phone unlock...", null, (_, _) =>
+        {
+            var captured = CredentialCapture.Prompt(IntPtr.Zero);
+            if (captured == null) return; // cancelled
+            var (domain, username, password) = captured.Value;
+            PcUnlockStore.SaveCredential(domain, username, password);
+            var hasKey = Services.Devices.List().Any(d => d.UnlockPublicKeyDer != null);
+            MessageBox.Show(hasKey
+                    ? "Saved. Phone unlock is ready to use at the lock screen."
+                    : "Saved. Now open LinkSuite on your phone and tap \"Set up phone unlock\" there too " +
+                      "so it can register its fingerprint/face key with this PC.",
+                "LinkSuite");
+        });
 
         var devices = Services.Devices.List();
         var paired = new ToolStripMenuItem($"Paired devices ({devices.Count})");

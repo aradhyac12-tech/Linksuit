@@ -34,6 +34,8 @@ internal static class Program
         Services.Pairing = new PairingCoordinator();
         Services.Router = new CommandRouter();
         Services.Ui = new UiHost();
+        Services.PcUnlock = new PcUnlockService();
+        Services.PcUnlock.Start();
 
         try
         {

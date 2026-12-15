@@ -504,6 +504,7 @@ class LinkSuitePlugin : Plugin() {
         client.onMessage("display") { envelope -> handleDisplayEnvelope(envelope) }
         client.onMessage("pcscreen") { envelope -> handlePcScreenEnvelope(peer, envelope) }
         client.onMessage("input") { envelope -> handleInputEnvelope(envelope) }
+        client.onMessage("pcunlock") { envelope -> handlePcUnlockEnvelope(client, envelope) }
         val wasAlreadyConnected = client.isConnected
         client.connect() // no-op if client.isRunning already - avoids racing a second reconnect loop
         peerClient = client
@@ -1140,6 +1141,124 @@ class LinkSuitePlugin : Plugin() {
     private fun setLocalClipboard(text: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("LinkSuite", text))
+    }
+
+    // ---- PC unlock (biometric challenge/response) ----
+    // See docs/PC_UNLOCK_RESEARCH.md for the full design. This phone-side half does two things:
+    //   1. pcUnlockSetup(): generate an EC keypair in the Android Keystore, gated so the private key
+    //      can only be *used* right after a fresh fingerprint/face check, and send the public key to
+    //      the PC once (it never leaves the phone otherwise).
+    //   2. Answer "pcunlock.challenge" from the PC: prompt biometrics, sign the challenge with that
+    //      same gated key, send the signature back. The PC never sees anything that could be replayed
+    //      without the phone's own biometric sensor saying yes first.
+    private val pcUnlockKeyAlias = "linksuite_pcunlock_key"
+
+    @PluginMethod
+    fun pcUnlockSetup(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) {
+            call.reject("Not connected to the PC right now - it reconnects automatically.")
+            return
+        }
+        try {
+            val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            // Always generate fresh: if a key from a previous setup exists (e.g. this phone's
+            // fingerprints were re-enrolled since, which Android invalidates the old key for), this
+            // just replaces it and re-registers the new public key with the PC below.
+            if (keyStore.containsAlias(pcUnlockKeyAlias)) keyStore.deleteEntry(pcUnlockKeyAlias)
+
+            val generator = java.security.KeyPairGenerator.getInstance(
+                android.security.keystore.KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+            val spec = android.security.keystore.KeyGenParameterSpec.Builder(
+                pcUnlockKeyAlias,
+                android.security.keystore.KeyProperties.PURPOSE_SIGN
+            )
+                .setDigests(android.security.keystore.KeyProperties.DIGEST_SHA256)
+                .setAlgorithmParameterSpec(java.security.spec.ECGenParameterSpec("secp256r1"))
+                .setUserAuthenticationRequired(true)
+                // Invalidated (not just "needs re-auth") if the phone's biometric enrollment changes -
+                // a key a stranger's newly-added fingerprint could still use would defeat the whole
+                // point of gating PC unlock behind "this phone's owner, right now".
+                .setInvalidatedByBiometricEnrollment(true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                spec.setUserAuthenticationParameters(0, android.security.keystore.KeyProperties.AUTH_BIOMETRIC_STRONG)
+            }
+            generator.initialize(spec.build())
+            val keyPair = generator.generateKeyPair()
+            val publicKeyB64 = android.util.Base64.encodeToString(
+                keyPair.public.encoded, android.util.Base64.NO_WRAP) // X.509 SubjectPublicKeyInfo DER, same as .encoded always gives
+
+            client.send("pcunlock.setup", JSONObject().put("publicKey", publicKeyB64))
+            val ret = JSObject()
+            ret.put("ok", true)
+            call.resolve(ret)
+        } catch (e: Exception) {
+            call.reject("Couldn't set up phone unlock: " + (e.message ?: "unknown error"))
+        }
+    }
+
+    private fun handlePcUnlockEnvelope(client: PeerClient, envelope: JSONObject) {
+        if (envelope.getString("type") != "pcunlock.challenge") return
+        val payload = envelope.getJSONObject("payload")
+        val requestId = payload.getString("requestId")
+        val challenge = android.util.Base64.decode(payload.getString("challenge"), android.util.Base64.NO_WRAP)
+
+        val fragmentActivity = activity as? androidx.fragment.app.FragmentActivity
+        if (fragmentActivity == null) {
+            // The app isn't in the foreground (or isn't a FragmentActivity, which BiometricPrompt
+            // requires) - we can't show a biometric prompt without one. There is nothing useful to
+            // send back; the PC's own 25s timeout will report "no response" rather than hang, which
+            // is the right behavior (open the app before trying to unlock remotely).
+            android.util.Log.w("LinkSuitePcUnlock", "PC-unlock challenge arrived with no usable foreground activity - ignoring.")
+            return
+        }
+
+        try {
+            val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val privateKey = keyStore.getKey(pcUnlockKeyAlias, null) as? java.security.PrivateKey
+            if (privateKey == null) {
+                android.util.Log.w("LinkSuitePcUnlock", "No PC-unlock key on this phone - run setup first.")
+                return
+            }
+            val signature = java.security.Signature.getInstance("SHA256withECDSA").apply { initSign(privateKey) }
+            val cryptoObject = androidx.biometric.BiometricPrompt.CryptoObject(signature)
+
+            val executor = androidx.core.content.ContextCompat.getMainExecutor(context)
+            val prompt = androidx.biometric.BiometricPrompt(
+                fragmentActivity,
+                executor,
+                object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
+                        try {
+                            val sig = result.cryptoObject?.signature ?: return
+                            sig.update(challenge)
+                            val signed = sig.sign()
+                            client.send("pcunlock.response", JSONObject()
+                                .put("requestId", requestId)
+                                .put("signature", android.util.Base64.encodeToString(signed, android.util.Base64.NO_WRAP)))
+                        } catch (e: Exception) {
+                            android.util.Log.e("LinkSuitePcUnlock", "Signing the PC-unlock challenge failed: ${e.message}")
+                        }
+                    }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        android.util.Log.w("LinkSuitePcUnlock", "Biometric check for PC unlock failed/cancelled: $errString")
+                        // Deliberately no response sent - the PC's own timeout handles this as "no
+                        // response", same as if the app weren't open at all. Replying with an explicit
+                        // failure here would leak "a prompt was shown and declined" with no extra
+                        // benefit, since the net effect at the PC is identical either way.
+                    }
+                }
+            )
+            val info = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Unlock your PC")
+                .setSubtitle("Confirm it's you to let LinkSuite unlock your computer")
+                .setAllowedAuthenticators(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .setNegativeButtonText("Cancel")
+                .build()
+            prompt.authenticate(info, cryptoObject)
+        } catch (e: Exception) {
+            android.util.Log.e("LinkSuitePcUnlock", "Could not start the PC-unlock biometric prompt: ${e.message}")
+        }
     }
 
     // ---- File sharing (ports IncomingFileReceiver + FilesActivity's send flow) ----

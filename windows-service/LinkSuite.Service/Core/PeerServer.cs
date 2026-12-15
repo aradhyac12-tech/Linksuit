@@ -30,6 +30,10 @@ internal sealed class PeerServer
 
     public int ConnectedCount => _active.Count;
 
+    /// <summary>A snapshot of the currently-connected phones - used by the PC-unlock flow to find
+    /// which connected device(s) have an unlock key registered, without exposing the live dictionary.</summary>
+    public IReadOnlyList<PeerConnection> ActiveConnections => _active.Values.ToList();
+
     public void Start()
     {
         _listener.Start();
