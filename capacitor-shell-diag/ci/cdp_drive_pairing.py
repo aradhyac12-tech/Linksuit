@@ -393,16 +393,18 @@ def main():
     # 10c. Click-through: tap the mirrored screen image and confirm the PC receives a normalized
     # input.mouse envelope with matching coordinates - this is the "clicking on any app/folder or
     # moving the mouse" remote-control path the user asked for.
-    # The "Watch PC's screen" card lives on the Media tab (ui.js groups cards by title into tabs and
+    # The "Watch PC's screen" card lives on the Screen tab (ui.js groups cards by title into tabs and
     # hides every other tab's cards with display:none/.off-tab), so switch to it first - otherwise
     # pcScreenImage.getBoundingClientRect() is all zeros and the click silently no-ops client-side,
-    # which looks identical to the input never reaching the PC.
+    # which looks identical to the input never reaching the PC. Matched by data-tab (set by ui.js on
+    # every nav button) rather than the button's label text, so a future label wording tweak alone
+    # doesn't silently break this script again.
     tab_switch_resp = eval_js(
         "(function(){var btns=document.querySelectorAll('nav button');"
-        "for (var i=0;i<btns.length;i++) if (btns[i].textContent==='Media') { btns[i].click(); return true; }"
+        "for (var i=0;i<btns.length;i++) if (btns[i].dataset.tab==='Screen') { btns[i].click(); return true; }"
         "return false;})()"
     )
-    print("Media tab switch clicked:", tab_switch_resp, flush=True)
+    print("Screen tab switch clicked:", tab_switch_resp, flush=True)
     time.sleep(1)  # let the layout settle (off-tab -> visible) before measuring getBoundingClientRect()
     rect_check = eval_js(
         "(function(){var img=document.getElementById('pcScreenImage');"
