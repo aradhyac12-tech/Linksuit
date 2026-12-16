@@ -302,8 +302,29 @@
       <p class="hint" id="meetingStatus"></p>
 
       <hr class="card-divider" />
-      <p class="hint"><strong>Zoom auto-join</strong> - schedule a time. The PC will open the link, mute camera &amp; mic (Zoom's own Alt+A / Alt+V shortcuts), then send a screenshot here automatically so you can check it joined.</p>
-      <label>Join at<input id="zoomJoinAt" type="datetime-local" /></label>
+      <p class="hint"><strong>Zoom auto-join</strong> - schedule a time. The PC will open the link, click through Zoom's join/audio prompts and turn camera &amp; mic off, then send a screenshot here automatically so you can check it joined.</p>
+
+      <div class="zoom-recurrence-toggle">
+        <button type="button" class="secondary zoom-recurrence-btn active" data-recurrence="once">One time</button>
+        <button type="button" class="secondary zoom-recurrence-btn" data-recurrence="weekly">Weekly</button>
+      </div>
+
+      <label id="zoomOnceRow">Join at<input id="zoomJoinAt" type="datetime-local" /></label>
+
+      <div id="zoomWeeklyRow" class="off-tab">
+        <label class="hint" style="display:block;margin-bottom:4px;">Repeats on</label>
+        <div class="zoom-weekday-row">
+          <button type="button" class="secondary zoom-weekday-btn" data-day="1">Mon</button>
+          <button type="button" class="secondary zoom-weekday-btn" data-day="2">Tue</button>
+          <button type="button" class="secondary zoom-weekday-btn" data-day="3">Wed</button>
+          <button type="button" class="secondary zoom-weekday-btn" data-day="4">Thu</button>
+          <button type="button" class="secondary zoom-weekday-btn" data-day="5">Fri</button>
+          <button type="button" class="secondary zoom-weekday-btn" data-day="6">Sat</button>
+          <button type="button" class="secondary zoom-weekday-btn" data-day="0">Sun</button>
+        </div>
+        <label>At<input id="zoomWeeklyTime" type="time" /></label>
+      </div>
+
       <button id="zoomScheduleBtn" class="secondary">Schedule auto-join</button>
       <p class="hint" id="zoomScheduleStatus"></p>
       <div id="zoomSchedules"></div>

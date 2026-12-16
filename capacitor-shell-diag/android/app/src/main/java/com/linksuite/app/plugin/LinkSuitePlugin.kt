@@ -183,6 +183,7 @@ class LinkSuitePlugin : Plugin() {
     private var pendingMeetingCall: PluginCall? = null
     private var pendingZoomScheduleCall: PluginCall? = null
     private var pendingZoomCancelCall: PluginCall? = null
+    private var pendingZoomListCall: PluginCall? = null
     private var pendingStatsCall: PluginCall? = null
     private var pendingTerminalCall: PluginCall? = null
 
@@ -2009,12 +2010,34 @@ class LinkSuitePlugin : Plugin() {
         }
         val url = call.getString("url")
         val joinAtUtc = call.getString("joinAtUtc") // ISO-8601, e.g. from JS Date#toISOString()
+        // "once" (default) or "weekly"; when weekly, weekdays is an array of 0-6 (Sunday=0, matching
+        // JS Date#getDay()) and joinAtUtc supplies only the time-of-day + an anchor date - the PC
+        // works out each actual future occurrence itself (ZoomAutomationService.NextWeeklyOccurrence).
+        val recurrence = call.getString("recurrence") ?: "once"
+        val weekdaysArray = call.getArray("weekdays")
         if (url.isNullOrBlank() || joinAtUtc.isNullOrBlank()) {
             call.reject("url and joinAtUtc are required")
             return
         }
         pendingZoomScheduleCall = call
-        client.send("zoom.schedule", JSONObject().put("url", url).put("joinAtUtc", joinAtUtc))
+        val payload = JSONObject().put("url", url).put("joinAtUtc", joinAtUtc).put("recurrence", recurrence)
+        if (weekdaysArray != null) {
+            val weekdaysJson = org.json.JSONArray()
+            for (i in 0 until weekdaysArray.length()) weekdaysJson.put(weekdaysArray.getInt(i))
+            payload.put("weekdays", weekdaysJson)
+        }
+        client.send("zoom.schedule", payload)
+    }
+
+    @PluginMethod
+    fun listZoomSchedules(call: PluginCall) {
+        val client = liveClient()
+        if (client == null) {
+            call.reject("Not connected")
+            return
+        }
+        pendingZoomListCall = call
+        client.send("zoom.list", JSONObject())
     }
 
     @PluginMethod
@@ -2054,6 +2077,31 @@ class LinkSuitePlugin : Plugin() {
                 pendingZoomCancelCall = null
                 val payload = envelope.getJSONObject("payload")
                 call.resolve(JSObject().put("ok", payload.optBoolean("ok", false)))
+            }
+            "zoom.list.result" -> {
+                val call = pendingZoomListCall ?: return
+                pendingZoomListCall = null
+                val payload = envelope.getJSONObject("payload")
+                val ret = JSObject()
+                ret.put("ok", payload.optBoolean("ok", false))
+                val schedulesIn = payload.optJSONArray("schedules") ?: org.json.JSONArray()
+                val schedulesOut = com.getcapacitor.JSArray()
+                for (i in 0 until schedulesIn.length()) {
+                    val s = schedulesIn.getJSONObject(i)
+                    val out = JSObject()
+                    out.put("id", s.optString("id"))
+                    out.put("joinAtUtc", s.optString("joinAtUtc"))
+                    out.put("meetingUrl", s.optString("meetingUrl"))
+                    out.put("status", s.optString("status"))
+                    out.put("recurrence", s.optString("recurrence", "once"))
+                    val weekdaysIn = s.optJSONArray("weekdays") ?: org.json.JSONArray()
+                    val weekdaysOut = com.getcapacitor.JSArray()
+                    for (j in 0 until weekdaysIn.length()) weekdaysOut.put(weekdaysIn.getInt(j))
+                    out.put("weekdays", weekdaysOut)
+                    schedulesOut.put(out)
+                }
+                ret.put("schedules", schedulesOut)
+                call.resolve(ret)
             }
             "zoom.join.result" -> {
                 // Unprompted - the PC fires this on its own schedule, not in response to a call from

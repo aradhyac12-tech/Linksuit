@@ -5,6 +5,11 @@
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- System.Windows.Automation (UIAutomationClient/UIAutomationTypes) - used by ZoomAutomation to
+         find and click real buttons (Join, Join Audio, Mute, Stop Video) instead of blind keystrokes.
+         These ship as part of the WPF shared framework reference assemblies even though this is a
+         WinForms app; UseWPF only pulls in reference assemblies here, no WPF windows are created. -->
+    <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>LinkSuite.Service</AssemblyName>

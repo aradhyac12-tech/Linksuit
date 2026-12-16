@@ -76,6 +76,17 @@ internal sealed class CommandRouter
                     await conn.TrySendAsync("zoom.cancel.result", new JsonObject { ["ok"] = cancelled }, env.Id);
                     break;
                 }
+                case "zoom.list":
+                {
+                    var items = new JsonArray();
+                    foreach (var s in Services.Zoom.List())
+                    {
+                        if (s.Status == "cancelled") continue;
+                        items.Add(ZoomScheduleToJson(s));
+                    }
+                    await conn.TrySendAsync("zoom.list.result", new JsonObject { ["ok"] = true, ["schedules"] = items }, env.Id);
+                    break;
+                }
 
                 case "call.state":
                     Services.CallMute.OnCallState(env.Payload.GetString("state") ?? "idle");
@@ -700,6 +711,19 @@ internal sealed class CommandRouter
     {
         var url = (env.Payload.GetString("url") ?? "").Trim();
         var joinAtIso = env.Payload.GetString("joinAtUtc") ?? "";
+        var recurrence = env.Payload.GetString("recurrence") ?? "once";
+        var isWeekly = string.Equals(recurrence, "weekly", StringComparison.OrdinalIgnoreCase);
+        var weekdays = new List<DayOfWeek>();
+        if (env.Payload["weekdays"] is JsonArray weekdaysJson)
+        {
+            foreach (var n in weekdaysJson)
+            {
+                if (n is JsonValue v && v.TryGetValue<int>(out var day) && day is >= 0 and <= 6)
+                {
+                    weekdays.Add((DayOfWeek)day);
+                }
+            }
+        }
         JsonObject result;
 
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
@@ -712,18 +736,32 @@ internal sealed class CommandRouter
         {
             result = new JsonObject { ["ok"] = false, ["error"] = "Invalid date/time." };
         }
-        else if (joinAt <= DateTimeOffset.UtcNow)
+        else if (isWeekly && weekdays.Count == 0)
+        {
+            result = new JsonObject { ["ok"] = false, ["error"] = "Pick at least one weekday for a weekly meeting." };
+        }
+        else if (!isWeekly && joinAt <= DateTimeOffset.UtcNow)
         {
             result = new JsonObject { ["ok"] = false, ["error"] = "That time has already passed." };
         }
         else
         {
-            var schedule = Services.Zoom.Add(joinAt, uri.AbsoluteUri);
+            var schedule = Services.Zoom.Add(joinAt, uri.AbsoluteUri, recurrence, weekdays);
             result = new JsonObject { ["ok"] = true, ["scheduleId"] = schedule.Id, ["joinAtUtc"] = schedule.JoinAtUtc.ToString("o") };
         }
 
         await conn.TrySendAsync("zoom.schedule.result", result, env.Id);
     }
+
+    private static JsonObject ZoomScheduleToJson(ZoomSchedule s) => new()
+    {
+        ["id"] = s.Id,
+        ["joinAtUtc"] = s.JoinAtUtc.ToString("o"),
+        ["meetingUrl"] = s.MeetingUrl,
+        ["status"] = s.Status,
+        ["recurrence"] = s.Recurrence,
+        ["weekdays"] = new JsonArray(s.Weekdays.Select(d => (JsonNode)JsonValue.Create((int)d)).ToArray())
+    };
 
     // ---------------------------------------------------------------- power
 

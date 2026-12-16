@@ -1,22 +1,27 @@
 // Tabs, log panel and performance graph. Only changes layout; app.js keeps the behaviour.
 (function () {
-  // "Task Manager" merges what used to be the separate Stats tab (the live CPU/RAM/GPU/Disk graph)
-  // with the Tools tab's app/service lists - same idea as Windows' own Task Manager window, which
-  // is exactly what was asked for: one place for "what's using my PC right now", with one search
-  // box across all of it. Terminal and the connection diagnostic aren't task-manager-shaped things,
-  // so they stay behind in a (now smaller) Tools tab.
-  // "Remote Control" is its own tab now (it used to be one more card buried inside Media, below the
-  // webcam/screen-share controls) - mouse + keyboard is a different kind of thing from "watch/share a
-  // video feed" and deserved its own place rather than requiring a scroll past Media's other cards.
-  // That's one more tab than before, so the bottom bar below is now horizontally scrollable instead
-  // of trying to squeeze every label into the screen width - see the nav-building code further down.
-  var tabs = ["Home", "Share", "Media", "Remote Control", "Task Manager", "Tools", "Logs"];
-  var byTitle = { "Clipboard sync": "Share", "Files": "Share", "Browse PC files": "Share", "PC screenshot": "Share",
-    "PC webcam": "Media", "PC microphone": "Media", "Media controls": "Media",
-    "Share this phone's screen": "Media", "Watch PC's screen": "Media", "Open meeting on PC": "Media",
-    "Remote mouse & keyboard": "Remote Control",
-    "PC system stats": "Task Manager", "PC apps": "Task Manager", "PC services": "Task Manager",
-    "Terminal": "Tools", "Connection diagnostic": "Tools" };
+  // Collapsed from 7 tabs down to 5 - "Media", "Remote Control" and "Share" all boiled down to
+  // "things you do with the PC's screen/input" vs. "things you move between phone and PC", so they're
+  // regrouped that way instead of by which feature was added in which session. "Task Manager" and
+  // "Tools" merge into "System" for the same reason - stats, running apps/services, the terminal and
+  // the connection diagnostic are all "what's going on with the PC" in one place, the way Windows'
+  // own Task Manager is one window instead of three. Five short tabs fit the bar without scrolling.
+  var tabs = ["Home", "Transfer", "Screen", "System", "Logs"];
+  var tabIcons = {
+    Home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5 12 4l8 7.5"/><path d="M6 10v9a1 1 0 0 0 1 1h3v-6h4v6h3a1 1 0 0 0 1-1v-9"/></svg>',
+    Transfer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10 3.5 6.5 7 3"/><path d="M3.5 6.5h12a4 4 0 0 1 4 4V12"/><path d="M17 14l3.5 3.5L17 21"/><path d="M20.5 17.5h-12a4 4 0 0 1-4-4v-1.5"/></svg>',
+    Screen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12" rx="1.6"/><path d="M8.5 20.5h7M12 16.5v4"/></svg>',
+    System: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 16 0"/><path d="M12 12 15.2 8"/><path d="M4 12h2M18 12h2M12 4v2"/></svg>',
+    Logs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5.5h14M5 11h14M5 16.5h9"/></svg>'
+  };
+  var byTitle = {
+    "Clipboard sync": "Transfer", "Files": "Transfer", "Browse PC files": "Transfer", "PC screenshot": "Transfer",
+    "PC webcam": "Screen", "PC microphone": "Screen", "Media controls": "Screen",
+    "Share this phone's screen": "Screen", "Watch PC's screen": "Screen", "Open meeting on PC": "Screen",
+    "Remote mouse & keyboard": "Screen",
+    "PC system stats": "System", "PC apps": "System", "PC services": "System",
+    "Terminal": "System", "Connection diagnostic": "System"
+  };
 
   var log = document.getElementById("log");
   var logCard = document.createElement("section");
@@ -52,25 +57,22 @@
     current = name;
     cards.forEach(function (c) { c.classList.toggle("off-tab", c.dataset.tab !== name); });
     Array.prototype.forEach.call(nav.children, function (b) {
-      var isActive = b.textContent === name;
-      b.classList.toggle("active", isActive);
-      // The nav scrolls horizontally now (7 tabs don't fit at a readable size otherwise) - keep the
-      // active tab in view whenever it's switched programmatically, not just by the user scrolling
-      // to it and tapping.
-      if (isActive && b.scrollIntoView) b.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+      b.classList.toggle("active", b.dataset.tab === name);
     });
-    var needsPc = name === "Share" || name === "Media" || name === "Remote Control" || name === "Task Manager";
+    var needsPc = name === "Transfer" || name === "Screen" || name === "System";
     offline.classList.toggle("off-tab", !(needsPc && connected.classList.contains("hidden")));
     window.scrollTo(0, 0);
     // Load the apps/services lists the first time the tab is actually opened, rather than leaving
-    // them empty until the user taps "Running"/"Installed"/"Refresh" themselves - the merged tab is
+    // them empty until the user taps "Running"/"Installed"/"Refresh" themselves - the System tab is
     // supposed to read like Windows' own Task Manager, which shows you something the moment you open
     // it. window.taskManagerAutoLoad is set up by app.js, once, the first time this fires.
-    if (name === "Task Manager" && window.taskManagerAutoLoad) window.taskManagerAutoLoad();
+    if (name === "System" && window.taskManagerAutoLoad) window.taskManagerAutoLoad();
+    if (name === "Screen" && window.zoomSchedulesAutoLoad) window.zoomSchedulesAutoLoad();
   }
   tabs.forEach(function (name) {
     var b = document.createElement("button");
-    b.textContent = name;
+    b.dataset.tab = name;
+    b.innerHTML = '<span class="nav-icon">' + tabIcons[name] + '</span><span class="nav-label">' + name + '</span>';
     b.onclick = function () { show(name); draw(); };
     nav.appendChild(b);
   });

@@ -1042,15 +1042,49 @@ document.addEventListener("DOMContentLoaded", function () {
   // ---- Zoom scheduled auto-join ----
   var zoomScheduleStatus = document.getElementById("zoomScheduleStatus");
   var zoomSchedulesEl = document.getElementById("zoomSchedules");
-  var zoomSchedules = []; // client-side list for display only - the PC is the source of truth
+  var zoomOnceRow = document.getElementById("zoomOnceRow");
+  var zoomWeeklyRow = document.getElementById("zoomWeeklyRow");
+  var zoomRecurrence = "once";
+  var zoomSelectedWeekdays = []; // 0-6, Sunday=0 (matches Date#getDay())
+  var zoomSchedules = []; // refreshed from the PC (the real source of truth) - see refreshZoomSchedules
+  var WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+  Array.prototype.forEach.call(document.querySelectorAll(".zoom-recurrence-btn"), function (btn) {
+    btn.addEventListener("click", function () {
+      zoomRecurrence = btn.dataset.recurrence;
+      Array.prototype.forEach.call(document.querySelectorAll(".zoom-recurrence-btn"), function (b) {
+        b.classList.toggle("active", b === btn);
+      });
+      zoomOnceRow.classList.toggle("off-tab", zoomRecurrence !== "once");
+      zoomWeeklyRow.classList.toggle("off-tab", zoomRecurrence !== "weekly");
+    });
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll(".zoom-weekday-btn"), function (btn) {
+    btn.addEventListener("click", function () {
+      var day = Number(btn.dataset.day);
+      var idx = zoomSelectedWeekdays.indexOf(day);
+      if (idx === -1) zoomSelectedWeekdays.push(day); else zoomSelectedWeekdays.splice(idx, 1);
+      btn.classList.toggle("active", idx === -1);
+    });
+  });
 
   function renderZoomSchedules() {
-    zoomSchedulesEl.innerHTML = zoomSchedules.map(function (s) {
-      var time = new Date(s.joinAtUtc).toLocaleString();
+    var pending = zoomSchedules.filter(function (s) { return s.status !== "cancelled"; });
+    zoomSchedulesEl.innerHTML = pending.map(function (s) {
+      var when = new Date(s.joinAtUtc);
+      var isWeekly = s.recurrence === "weekly" && s.weekdays && s.weekdays.length;
+      var dayLabel = isWeekly
+        ? s.weekdays.map(function (d) { return WEEKDAY_NAMES[d].slice(0, 3); }).join("/") + " (weekly)"
+        : WEEKDAY_NAMES[when.getDay()];
+      var meta = dayLabel + " - " + when.toLocaleDateString() + " " + when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       return '<div class="zoom-schedule-row" data-id="' + s.id + '">' +
-        '<span><span class="zoom-schedule-time">' + time + '</span>' +
-        '<span class="zoom-schedule-status">' + s.status + '</span></span>' +
-        (s.status === "pending" ? '<button class="secondary zoom-cancel-btn">Cancel</button>' : '') +
+        '<span>' +
+          '<span class="zoom-schedule-time">' + meta + '</span>' +
+          '<span class="zoom-schedule-meta">' + s.status + '</span>' +
+          '<span class="zoom-schedule-link">' + s.meetingUrl + '</span>' +
+        '</span>' +
+        (s.status === "pending" || s.status === "joining" ? '<button class="secondary zoom-cancel-btn">Cancel</button>' : '') +
         '</div>';
     }).join("") || '<p class="hint">No scheduled joins.</p>';
 
@@ -1068,19 +1102,44 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
 
+  function refreshZoomSchedules() {
+    LinkSuite.listZoomSchedules().then(function (res) {
+      if (res.ok) {
+        zoomSchedules = res.schedules || [];
+        renderZoomSchedules();
+      }
+    }).catch(function () { /* not connected yet - nothing to show */ });
+  }
+  window.zoomSchedulesAutoLoad = refreshZoomSchedules;
+
   document.getElementById("zoomScheduleBtn").addEventListener("click", function () {
     var url = document.getElementById("meetingUrl").value;
-    var when = document.getElementById("zoomJoinAt").value; // "YYYY-MM-DDTHH:mm" in local time
-    if (!url) { zoomScheduleStatus.textContent = "Enter a meeting link above first."; return; }
-    if (!when) { zoomScheduleStatus.textContent = "Pick a date and time."; return; }
-    var joinAtUtc = new Date(when).toISOString();
     zoomScheduleStatus.textContent = "Scheduling...";
-    LinkSuite.scheduleZoomJoin({ url: url, joinAtUtc: joinAtUtc }).then(function (res) {
+    if (!url) { zoomScheduleStatus.textContent = "Enter a meeting link above first."; return; }
+
+    var payload = { url: url, recurrence: zoomRecurrence };
+    if (zoomRecurrence === "weekly") {
+      var time = document.getElementById("zoomWeeklyTime").value; // "HH:mm" in local time
+      if (!time) { zoomScheduleStatus.textContent = "Pick a time."; return; }
+      if (zoomSelectedWeekdays.length === 0) { zoomScheduleStatus.textContent = "Pick at least one weekday."; return; }
+      // Anchor date/time is just today at the chosen local time, converted to UTC - the PC only uses
+      // its time-of-day component plus the weekday list; it works out the real next occurrence(s).
+      var anchor = new Date();
+      var parts = time.split(":");
+      anchor.setHours(Number(parts[0]), Number(parts[1]), 0, 0);
+      payload.joinAtUtc = anchor.toISOString();
+      payload.weekdays = zoomSelectedWeekdays.slice();
+    } else {
+      var when = document.getElementById("zoomJoinAt").value; // "YYYY-MM-DDTHH:mm" in local time
+      if (!when) { zoomScheduleStatus.textContent = "Pick a date and time."; return; }
+      payload.joinAtUtc = new Date(when).toISOString();
+    }
+
+    LinkSuite.scheduleZoomJoin(payload).then(function (res) {
       if (res.ok) {
         zoomScheduleStatus.textContent = "Scheduled.";
-        zoomSchedules.push({ id: res.scheduleId, joinAtUtc: res.joinAtUtc, status: "pending" });
-        renderZoomSchedules();
-        logLine("Zoom auto-join scheduled for " + new Date(res.joinAtUtc).toLocaleString() + ".");
+        refreshZoomSchedules();
+        logLine("Zoom auto-join scheduled" + (zoomRecurrence === "weekly" ? " (weekly)" : "") + " for " + new Date(res.joinAtUtc).toLocaleString() + ".");
       } else {
         zoomScheduleStatus.textContent = "Failed: " + res.error;
       }
@@ -1090,11 +1149,7 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 
   LinkSuite.addListener("zoomAutoJoinResult", function (data) {
-    zoomSchedules = zoomSchedules.map(function (s) {
-      if (s.id !== data.scheduleId) return s;
-      return Object.assign({}, s, { status: data.ok ? "joined" : "failed" });
-    });
-    renderZoomSchedules();
+    refreshZoomSchedules(); // PC has already advanced/cleared its own status - pick that up fresh
     if (data.ok) {
       var msg = "Zoom auto-join: joined" + (data.savedAs ? " - screenshot saved to Downloads (" + data.savedAs + ")" : "") +
         (data.note ? ". " + data.note : ".");
@@ -1105,6 +1160,7 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 
   renderZoomSchedules();
+  refreshZoomSchedules();
 
   // ---- PC system stats ----
   var statsResult = document.getElementById("statsResult");
