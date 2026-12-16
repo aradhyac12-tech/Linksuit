@@ -1341,9 +1341,20 @@ document.addEventListener("DOMContentLoaded", function () {
   // from any ordinary app, by design, so LinkSuite only ever shows whether the PC is locked right now
   // and lets you send "Lock" - it never offers a button that claims to unlock it.
   var lockBtn = document.getElementById("lockBtn");
+  // Same lock-state signal the Lock card already gets (lockStateChanged / requestLockState) - this
+  // just also reflects it next to the Zoom scheduler, since a locked PC can't have its join/mute
+  // buttons clicked automatically (Windows blocks UI automation on the lock screen) and someone
+  // scheduling a meeting should be able to see that at a glance instead of only finding out from a
+  // "couldn't find the expected controls" note after the fact.
+  var zoomPcLockStatus = document.getElementById("zoomPcLockStatus");
   function setLockUi(locked) {
     lockBtn.disabled = locked;
     lockBtn.textContent = locked ? "PC is locked" : "Lock PC";
+    if (zoomPcLockStatus) {
+      zoomPcLockStatus.textContent = locked
+        ? "PC status: locked - a scheduled meeting can still open, but mic/camera can't be auto-muted until it's unlocked."
+        : "PC status: unlocked.";
+    }
   }
   function refreshLockState() {
     LinkSuite.requestLockState().then(function (res) { setLockUi(!!res.locked); }).catch(function () { /* leave as-is */ });

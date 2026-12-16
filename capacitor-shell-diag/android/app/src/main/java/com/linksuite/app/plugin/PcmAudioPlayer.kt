@@ -32,6 +32,13 @@ class PcmAudioPlayer(
     private val channelConfig = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
     private var audioTrack: AudioTrack? = null
     private var focusRequest: android.media.AudioFocusRequest? = null
+    // Separate from focusRequest itself: am.requestAudioFocus(...) can fail (another app holds
+    // exclusive focus, a call is active, etc.) while still returning a request object that looks
+    // perfectly fine to hold onto - so "focusRequest != null" alone was never actually telling us
+    // whether focus was granted, only whether a request was *attempted*. On a real device this is
+    // exactly the kind of silent failure that leaves bytes arriving and AudioTrack "playing" while
+    // the OS keeps the stream ducked/muted underneath it - and the diagnostic couldn't see it.
+    @Volatile private var focusGranted = false
     @Volatile private var framesFed = 0
     @Volatile private var bytesFed = 0L
 
@@ -49,7 +56,7 @@ class PcmAudioPlayer(
         result.put("trackExists", audioTrack != null)
         result.put("trackPlaying", audioTrack?.playState == AudioTrack.PLAYSTATE_PLAYING)
         result.put("trackState", audioTrack?.state) // STATE_INITIALIZED (1) vs STATE_UNINITIALIZED (0) - the latter means construction itself silently failed
-        result.put("hasAudioFocus", focusRequest != null)
+        result.put("hasAudioFocus", focusGranted)
         result.put("systemStreamVolume", am?.getStreamVolume(stream) ?: -1)
         result.put("systemStreamMaxVolume", am?.getStreamMaxVolume(stream) ?: -1)
         result.put("ringerMode", am?.ringerMode) // RINGER_MODE_SILENT (0) commonly ducks media too on some OEM skins
@@ -64,6 +71,16 @@ class PcmAudioPlayer(
         result.put("usingEarpiece", earpiece)
         result.put("framesFed", framesFed)
         result.put("bytesFed", bytesFed)
+        // The track can be genuinely PLAYSTATE_PLAYING and still be inaudible if Android has routed
+        // its output to a device nobody can hear - most commonly a Bluetooth device the phone still
+        // considers "connected" after it was actually turned off/walked away from. getRoutedDevice()
+        // only reports a device once audio has actually started flowing (API 24+; null before the
+        // first feed() or on older devices, which this surfaces as "unknown" rather than a false "ok").
+        if (android.os.Build.VERSION.SDK_INT >= 24) {
+            val routed = audioTrack?.routedDevice
+            result.put("routedDeviceType", routed?.type ?: -1)
+            result.put("routedDeviceIsSuspect", routed != null && routed.type in SUSPECT_ROUTED_DEVICE_TYPES)
+        }
         return result
     }
 
@@ -131,12 +148,30 @@ class PcmAudioPlayer(
                 .setAudioAttributes(attrs)
                 .setWillPauseWhenDucked(false)
                 .build()
-            am.requestAudioFocus(request)
+            // requestAudioFocus()'s return value is the actual grant/deny result - AUDIOFOCUS_REQUEST_FAILED
+            // means some other app or system state (an active call, another app holding exclusive
+            // focus) kept us from getting it, and feed()/play() will still "succeed" while the OS
+            // keeps the output ducked or muted underneath. Previously this result was discarded, so
+            // focusRequest was set (and "hasAudioFocus" reported true) regardless of whether the
+            // request was actually granted.
+            val result = am.requestAudioFocus(request)
             focusRequest = request
+            focusGranted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         } catch (_: Exception) {
             // Focus is a best-effort nicety here, not a requirement for play() to work -
             // never let a focus-request failure block actual playback.
         }
+    }
+
+    private companion object {
+        // Bluetooth and "remote submix"/digital devices the phone can believe are still the active
+        // route even after they've actually gone away or gone idle - a common real-device cause of
+        // "everything reports fine, still silent" that volume/focus checks alone can't catch.
+        val SUSPECT_ROUTED_DEVICE_TYPES = setOf(
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            android.media.AudioDeviceInfo.TYPE_REMOTE_SUBMIX,
+        )
     }
 
     @Synchronized

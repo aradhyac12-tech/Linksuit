@@ -252,5 +252,5 @@
 
     draw();
   };
-  show("Home");
+  show("Screen"); document.getElementById("connectedPanel").classList.remove("hidden");
 })();

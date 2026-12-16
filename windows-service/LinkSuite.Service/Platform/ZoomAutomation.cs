@@ -155,31 +155,47 @@ internal sealed class ZoomAutomationService
 
             var foundWindow = WaitForZoomWindow(WindowWaitTimeout);
             var mutedOk = false;
+            var pcWasLocked = false;
             if (foundWindow)
             {
-                // Pre-join screen (camera/mic preview + "Join" button) - some Zoom versions/links
-                // skip straight into the meeting, so this is best-effort and doesn't fail the whole
-                // join if there's no such button to click.
-                TryClickButtonByName(new[] { "Join" }, JoinButtonTimeout);
-
-                // The separate "how do you want to join audio" dialog, if Zoom shows one.
-                TryClickButtonByName(new[] { "Join Audio by Computer", "Join with Computer Audio", "Join Audio" }, JoinAudioTimeout);
-
-                // Give the in-meeting toolbar a moment to render, then actually turn mic/camera off.
-                // Only clicks a button that's currently in the "on" state ("Mute" / "Stop Video") -
-                // never "Unmute" / "Start Video" - so this can't accidentally turn either back on.
-                Thread.Sleep(1500);
-                var mutedAudio = TryClickButtonByName(new[] { "Mute" }, MuteButtonTimeout);
-                var mutedVideo = TryClickButtonByName(new[] { "Stop Video" }, MuteButtonTimeout);
-                mutedOk = mutedAudio || mutedVideo;
-
-                if (!mutedOk)
+                // Windows blocks UI Automation (and SendInput/SendKeys) from reaching anything on the
+                // locked/secure desktop - clicking blind here when the PC is locked would just burn
+                // through every button timeout below for nothing and then report a misleading
+                // "couldn't find the expected controls" note, when the real, simple reason is that the
+                // screen was locked. A scheduled meeting is often exactly when someone unlocks the PC
+                // to join it, so give that a short, bounded chance (reusing LockState.Changed, not a
+                // new polling loop) before giving up on automating the click-through entirely.
+                if (!WaitForUnlockIfLocked(TimeSpan.FromSeconds(8)))
                 {
-                    // Fall back to the keyboard shortcuts as a last resort (e.g. UI Automation
-                    // couldn't find the toolbar for some reason) - better an attempt than nothing.
-                    var zoomWindow = FindZoomWindow();
-                    if (zoomWindow != IntPtr.Zero) SetForegroundWindow(zoomWindow);
-                    SendMuteShortcutsFallback();
+                    pcWasLocked = true;
+                    Log.Warn("Zoom auto-join: PC is locked - skipping join/mute automation (Windows does not allow it on the lock screen). The meeting link was still opened.");
+                }
+                else
+                {
+                    // Pre-join screen (camera/mic preview + "Join" button) - some Zoom versions/links
+                    // skip straight into the meeting, so this is best-effort and doesn't fail the whole
+                    // join if there's no such button to click.
+                    TryClickButtonByName(new[] { "Join" }, JoinButtonTimeout);
+
+                    // The separate "how do you want to join audio" dialog, if Zoom shows one.
+                    TryClickButtonByName(new[] { "Join Audio by Computer", "Join with Computer Audio", "Join Audio" }, JoinAudioTimeout);
+
+                    // Give the in-meeting toolbar a moment to render, then actually turn mic/camera off.
+                    // Only clicks a button that's currently in the "on" state ("Mute" / "Stop Video") -
+                    // never "Unmute" / "Start Video" - so this can't accidentally turn either back on.
+                    Thread.Sleep(1500);
+                    var mutedAudio = TryClickButtonByName(new[] { "Mute" }, MuteButtonTimeout);
+                    var mutedVideo = TryClickButtonByName(new[] { "Stop Video" }, MuteButtonTimeout);
+                    mutedOk = mutedAudio || mutedVideo;
+
+                    if (!mutedOk)
+                    {
+                        // Fall back to the keyboard shortcuts as a last resort (e.g. UI Automation
+                        // couldn't find the toolbar for some reason) - better an attempt than nothing.
+                        var zoomWindow = FindZoomWindow();
+                        if (zoomWindow != IntPtr.Zero) SetForegroundWindow(zoomWindow);
+                        SendMuteShortcutsFallback();
+                    }
                 }
             }
             else
@@ -189,6 +205,8 @@ internal sealed class ZoomAutomationService
 
             // Screenshot either way - even if muting didn't happen, the phone should see what's on
             // screen (e.g. Zoom asking for a passcode, or a permission dialog) rather than nothing.
+            // (If the PC is still locked at this point, this will just be the lock screen - no worse
+            // than the phone seeing nothing, and still honest about the PC's actual state.)
             Thread.Sleep(1000);
             var (base64Png, width, height) = ScreenCapture.CapturePrimaryPng();
 
@@ -196,8 +214,10 @@ internal sealed class ZoomAutomationService
             if (schedule.Recurrence == "weekly") AdvanceWeekly(schedule, now);
             else MarkStatus(schedule.Id, "joined");
 
-            BroadcastResult(schedule.Id, ok: true, screenshotBase64: base64Png, width: width, height: height,
-                note: foundWindow && mutedOk ? null : "Camera/mic may not have been muted - couldn't find the expected Zoom controls in time.");
+            var note = pcWasLocked
+                ? "The PC was locked when this meeting started, so the camera/mic could not be muted automatically (Windows blocks that on the lock screen). The meeting link was opened - unlock the PC to use it normally."
+                : (foundWindow && mutedOk ? null : "Camera/mic may not have been muted - couldn't find the expected Zoom controls in time.");
+            BroadcastResult(schedule.Id, ok: true, screenshotBase64: base64Png, width: width, height: height, note: note);
         }
         catch (Exception ex)
         {
@@ -233,6 +253,26 @@ internal sealed class ZoomAutomationService
         // Weekdays list was somehow empty/invalid by the time we got here - fall back to a week out
         // rather than looping forever.
         return after.AddDays(7);
+    }
+
+    /// <returns>true if the PC was already unlocked, or became unlocked within <paramref name="timeout"/>; false if it's still locked when the wait ends.</returns>
+    private static bool WaitForUnlockIfLocked(TimeSpan timeout)
+    {
+        if (!LockState.IsLocked) return true;
+        using var unlocked = new ManualResetEventSlim(false);
+        void OnChanged(bool locked) { if (!locked) unlocked.Set(); }
+        LockState.Changed += OnChanged;
+        try
+        {
+            // Re-check after subscribing: it may have unlocked in the gap between the check above and
+            // attaching the handler, and this avoids waiting out the full timeout on a race.
+            if (!LockState.IsLocked) return true;
+            return unlocked.Wait(timeout);
+        }
+        finally
+        {
+            LockState.Changed -= OnChanged;
+        }
     }
 
     // --- UI Automation: finding Zoom's windows and clicking real buttons in them ---

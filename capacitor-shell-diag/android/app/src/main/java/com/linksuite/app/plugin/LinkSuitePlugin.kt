@@ -1844,6 +1844,8 @@ class LinkSuitePlugin : Plugin() {
             !diag.getBoolean("trackPlaying") -> "Audio is arriving, but the player never actually entered the playing state - this points at a device-specific AudioTrack failure. Please share this diagnosis so it can be investigated further."
             diag.getInt("systemStreamVolume") == 0 -> "Audio is arriving and playing, but this phone's own ${if (diag.getBoolean("usingEarpiece")) "call" else "media"} volume is at zero - turn it up with the volume buttons while LinkSuite is in the foreground."
             diag.optBoolean("doNotDisturbActive", false) -> "Do Not Disturb is on and may be silently muting this - check your phone's Do Not Disturb / Focus mode settings."
+            !diag.optBoolean("hasAudioFocus", true) -> "Another app (a call, music, another media app) is holding this phone's audio focus, so the system is keeping this stream muted or ducked even though it's technically playing. Close or pause whatever else is playing audio, then run this again."
+            diag.optBoolean("routedDeviceIsSuspect", false) -> "Audio is being routed to a Bluetooth device this phone still thinks is connected (or a virtual output) instead of the phone's own speaker/earpiece. Disconnect/forget that Bluetooth device, or turn it off, then try again."
             else -> "Everything here looks normal (audio arriving, track playing, volume above zero) - if it's still silent, it may be a specific-device quirk; please share this diagnosis."
         })
         call.resolve(ret)
