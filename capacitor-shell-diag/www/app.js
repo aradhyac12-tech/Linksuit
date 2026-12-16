@@ -40,9 +40,42 @@ document.addEventListener("DOMContentLoaded", function () {
   // Reflects the live link. The pairing itself is permanent; "reconnecting" just means the PC
   // is asleep/off/unreachable right now and the app keeps retrying on its own.
   var currentState = "stopped";
+
+  // A brief drop-and-reconnect (a Wi-Fi roam, the OS briefly freezing the socket while the screen
+  // is off, a router NAT timeout) is normal and the native side's own backoff usually recovers it
+  // in about a second - see PeerClient.kt's runForever(). Hiding the whole connected screen and
+  // flashing "Reconnecting..." for every one of these blips is what actually read as "the
+  // reconnecting issue": the badge/screen flapped even though the link was never down for more
+  // than a moment. So the *visual* disconnected treatment (hiding connectedPanel, swapping the
+  // badge/hint) is debounced: it only applies if the drop is still ongoing after a short grace
+  // window, and a reconnect inside that window cancels the pending change and nothing is seen to
+  // flap at all. "connected" and "revoked" are real, settled states and still apply immediately -
+  // only the transient "connecting"/"reconnecting" states are delayed.
+  var DISCONNECT_UI_GRACE_MS = 2500;
+  var pendingDisconnectTimer = null;
+
+  function clearPendingDisconnectUi() {
+    if (pendingDisconnectTimer) {
+      clearTimeout(pendingDisconnectTimer);
+      pendingDisconnectTimer = null;
+    }
+  }
+
+  function showDisconnectedUi(state) {
+    if (state === "revoked") {
+      setBadge("Pair again", "badge-unpaired");
+      connectionHint.textContent = "The PC no longer recognizes this phone (it was removed there, or LinkSuite's data was reset). Forget the pairing and scan the QR code again.";
+    } else {
+      setBadge("Reconnecting...", "badge-unpaired");
+      connectionHint.textContent = "Can't reach the PC right now (asleep, off or on another network). Retrying automatically.";
+    }
+    connectedPanel.classList.add("hidden");
+  }
+
   function applyConnectionState(state, linkType) {
     currentState = state;
     if (state === "connected") {
+      clearPendingDisconnectUi();
       setBadge(linkType ? "Connected \u00b7 " + linkType : "Connected", "badge-paired");
       connectionHint.textContent = "";
       connectedPanel.classList.remove("hidden");
@@ -52,13 +85,17 @@ document.addEventListener("DOMContentLoaded", function () {
       loadNowPlaying();
       if (!fsPath && fsList.children.length === 0) fsNavigate("");
     } else if (state === "revoked") {
-      setBadge("Pair again", "badge-unpaired");
-      connectionHint.textContent = "The PC no longer recognizes this phone (it was removed there, or LinkSuite's data was reset). Forget the pairing and scan the QR code again.";
-      connectedPanel.classList.add("hidden");
+      // Permanent - no grace period, no point waiting this one out.
+      clearPendingDisconnectUi();
+      showDisconnectedUi(state);
     } else if (state === "connecting" || state === "reconnecting") {
-      setBadge("Reconnecting...", "badge-unpaired");
-      connectionHint.textContent = "Can't reach the PC right now (asleep, off or on another network). Retrying automatically.";
-      connectedPanel.classList.add("hidden");
+      if (pendingDisconnectTimer) return; // a drop is already pending UI treatment; don't restart the clock
+      pendingDisconnectTimer = setTimeout(function () {
+        pendingDisconnectTimer = null;
+        // Only actually show it if still not connected - a late-arriving timer firing after a
+        // fast reconnect already flipped things back to "connected" should be a no-op.
+        if (currentState === "connecting" || currentState === "reconnecting") showDisconnectedUi(currentState);
+      }, DISCONNECT_UI_GRACE_MS);
     }
   }
 
