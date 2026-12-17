@@ -23,7 +23,21 @@ class CallStateReporter(context: Context, private val client: PeerClient) {
                 TelephonyManager.CALL_STATE_OFFHOOK -> "active"
                 else -> "idle"
             }
-            client.send("call.state", JSONObject().put("state", reported))
+            // listen() calls this back on whichever thread registered the listener (no Looper was
+            // passed), which for CallStateReporter is the main thread - and client.send() is a
+            // blocking socket write, so calling it straight from here throws
+            // NetworkOnMainThreadException and crashes the app. This went unnoticed until call-state
+            // reporting started automatically (previously it was only ever reached via a manual button
+            // tap in a real call, never exercised by CI): listen() also invokes this once immediately
+            // with the *current* state right after registration, so the crash was waiting to happen on
+            // the very first phone to turn this on. Hop to a background thread for the actual send.
+            Thread {
+                try {
+                    client.send("call.state", JSONObject().put("state", reported))
+                } catch (e: Exception) {
+                    android.util.Log.w("CallStateReporter", "Failed to report call state: ${e.message}", e)
+                }
+            }.start()
         }
     }
 
