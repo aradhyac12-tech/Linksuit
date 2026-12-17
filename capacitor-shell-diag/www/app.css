@@ -298,12 +298,19 @@ nav {
   border-radius: 20px;
   padding: 6px;
   gap: 2px;
+  /* With 7 tabs now (Trackpad/Keyboard split out of Screen), forcing them all to fit the bar's width
+     via flex:1 would squeeze every label unreadably small on a narrow phone. Let the bar scroll
+     horizontally instead, with each button kept at a comfortable minimum width, same as a typical
+     mobile tab strip once it has more tabs than fit on screen at once. */
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+nav::-webkit-scrollbar { display: none; }
 nav button {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 0 0 auto;
+  min-width: 58px;
   margin: 0;
-  padding: 8px 2px 7px;
+  padding: 8px 6px 7px;
   display: flex;
   flex-direction: column;
   align-items: center;

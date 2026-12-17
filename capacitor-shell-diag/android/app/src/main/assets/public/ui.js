@@ -6,11 +6,16 @@
   // "Tools" merge into "System" for the same reason - stats, running apps/services, the terminal and
   // the connection diagnostic are all "what's going on with the PC" in one place, the way Windows'
   // own Task Manager is one window instead of three. Five short tabs fit the bar without scrolling.
-  var tabs = ["Home", "Transfer", "Screen", "System", "Logs"];
+  // Trackpad and Keyboard get their own tabs rather than sharing "Screen" with the webcam/screen-watch
+  // cards - they're used one-handed and independently of looking at the PC's screen, so burying them
+  // in a tab full of video-preview cards made them harder to get to than typing/pointing deserves.
+  var tabs = ["Home", "Transfer", "Screen", "Trackpad", "Keyboard", "System", "Logs"];
   var tabIcons = {
     Home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5 12 4l8 7.5"/><path d="M6 10v9a1 1 0 0 0 1 1h3v-6h4v6h3a1 1 0 0 0 1-1v-9"/></svg>',
     Transfer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10 3.5 6.5 7 3"/><path d="M3.5 6.5h12a4 4 0 0 1 4 4V12"/><path d="M17 14l3.5 3.5L17 21"/><path d="M20.5 17.5h-12a4 4 0 0 1-4-4v-1.5"/></svg>',
     Screen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12" rx="1.6"/><path d="M8.5 20.5h7M12 16.5v4"/></svg>',
+    Trackpad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 15.5h17M12 15.5V20"/></svg>',
+    Keyboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="1.8"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h12"/></svg>',
     System: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 16 0"/><path d="M12 12 15.2 8"/><path d="M4 12h2M18 12h2M12 4v2"/></svg>',
     Logs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5.5h14M5 11h14M5 16.5h9"/></svg>'
   };
@@ -18,7 +23,7 @@
     "Clipboard sync": "Transfer", "Files": "Transfer", "Browse PC files": "Transfer", "PC screenshot": "Transfer",
     "PC webcam": "Screen", "PC microphone": "Screen", "Media controls": "Screen",
     "Share this phone's screen": "Screen", "Watch PC's screen": "Screen", "Open meeting on PC": "Screen",
-    "Remote mouse & keyboard": "Screen",
+    "Trackpad": "Trackpad", "Keyboard": "Keyboard",
     "PC system stats": "System", "PC apps": "System", "PC services": "System",
     "Terminal": "System", "Connection diagnostic": "System"
   };
@@ -59,7 +64,7 @@
     Array.prototype.forEach.call(nav.children, function (b) {
       b.classList.toggle("active", b.dataset.tab === name);
     });
-    var needsPc = name === "Transfer" || name === "Screen" || name === "System";
+    var needsPc = name === "Transfer" || name === "Screen" || name === "Trackpad" || name === "Keyboard" || name === "System";
     offline.classList.toggle("off-tab", !(needsPc && connected.classList.contains("hidden")));
     window.scrollTo(0, 0);
     // Load the apps/services lists the first time the tab is actually opened, rather than leaving
