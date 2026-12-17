@@ -68,6 +68,7 @@
       <p class="hint" id="powerStatus"></p>
       <p class="hint" id="pcUnlockGuidance"></p>
     </section>
+
     <section class="card">
       <h2>Clipboard sync</h2>
       <p class="hint">Automatic - whatever you copy on this phone is sent to the PC, and whatever the PC sends arrives here, no button needed.</p>
@@ -76,32 +77,7 @@
         <pre id="lastReceivedText"></pre>
       </div>
     </section>
-    <section class="card">
-      <h2>PC unlock with this phone</h2>
-      <button id="pcUnlockSetupBtn">Set up phone unlock</button>
-      <p class="hint" id="pcUnlockStatus"></p>
-      <details>
-        <summary>How setup works</summary>
-        <p class="hint">Tap "Set up phone unlock" above (no prompt appears - it generates a key in the
-          background), then on the PC use the tray menu's "Set up phone unlock" to save your Windows
-          password (this shows the normal Windows credential dialog). Your fingerprint/face prompt
-          appears at the PC's actual lock screen.</p>
-      </details>
-    </section>
 
-    <div id="tabTiles" class="tab-tiles">
-      <button type="button" class="tab-tile" data-tab-target="files">Files</button>
-      <button type="button" class="tab-tile" data-tab-target="apps">Apps &amp; Services</button>
-      <button type="button" class="tab-tile" data-tab-target="terminal">Terminal</button>
-      <button type="button" class="tab-tile" data-tab-target="trackpad">Trackpad</button>
-      <button type="button" class="tab-tile" data-tab-target="keyboard">Keyboard</button>
-      <button type="button" class="tab-tile" data-tab-target="screen">Screen &amp; Camera</button>
-      <button type="button" class="tab-tile" data-tab-target="audio">Audio</button>
-      <button type="button" class="tab-tile" data-tab-target="meetings">Meetings</button>
-    </div>
-
-    <div class="tab-page hidden" data-tab-page="files">
-      <button type="button" class="tab-back-btn" data-tab-back="1">&larr; Home</button>
     <section class="card card-wide">
       <h2>Files</h2>
       <p class="hint">Send a file to the PC. Files the PC sends (or that you pull from the browser below) are saved to Download/LinkSuite on this phone.</p>
@@ -112,6 +88,7 @@
       </div>
       <div id="filesReceived"></div>
     </section>
+
     <section class="card card-wide">
       <h2>Browse PC files</h2>
       <p class="hint">Tap a folder to open it, tap a file to pull it over. Hold any item for more options, or use Select for several at once.</p>
@@ -131,31 +108,7 @@
       </div>
       <p class="hint" id="fsStatus"></p>
     </section>
-    </div>
 
-    <div class="tab-page hidden" data-tab-page="apps">
-      <button type="button" class="tab-back-btn" data-tab-back="1">&larr; Home</button>
-    <section class="card">
-      <h2>Search apps &amp; services</h2>
-      <input id="taskManagerSearch" type="text" placeholder="Search running/installed apps and services..." autocapitalize="off" autocorrect="off" />
-    </section>
-    <section class="card card-wide">
-      <h2>PC apps</h2>
-      <p class="hint">Currently running apps with a window open, and installed apps you can launch.</p>
-      <div class="row">
-        <button id="appsRunningBtn" class="secondary">Running</button>
-        <button id="appsInstalledBtn" class="secondary">Installed</button>
-      </div>
-      <div id="appsList"></div>
-      <p class="hint" id="appsStatus"></p>
-    </section>
-    <section class="card card-wide">
-      <h2>PC services</h2>
-      <p class="hint">Windows services on the PC.</p>
-      <button id="servicesRefreshBtn" class="secondary">Refresh</button>
-      <div id="servicesList"></div>
-      <p class="hint" id="servicesStatus"></p>
-    </section>
     <section class="card">
       <h2>PC system stats</h2>
       <div class="row">
@@ -169,10 +122,44 @@
         <ul id="statsProcesses"></ul>
       </div>
     </section>
-    </div>
 
-    <div class="tab-page hidden" data-tab-page="terminal">
-      <button type="button" class="tab-back-btn" data-tab-back="1">&larr; Home</button>
+    <section class="card">
+      <h2>Search apps &amp; services</h2>
+      <input id="taskManagerSearch" type="text" placeholder="Search running/installed apps and services..." autocapitalize="off" autocorrect="off" />
+    </section>
+
+    <section class="card card-wide">
+      <h2>PC apps</h2>
+      <p class="hint">Currently running apps with a window open, and installed apps you can launch.</p>
+      <div class="row">
+        <button id="appsRunningBtn" class="secondary">Running</button>
+        <button id="appsInstalledBtn" class="secondary">Installed</button>
+      </div>
+      <div id="appsList"></div>
+      <p class="hint" id="appsStatus"></p>
+    </section>
+
+    <section class="card card-wide">
+      <h2>PC services</h2>
+      <p class="hint">Windows services on the PC.</p>
+      <button id="servicesRefreshBtn" class="secondary">Refresh</button>
+      <div id="servicesList"></div>
+      <p class="hint" id="servicesStatus"></p>
+    </section>
+
+    <section class="card">
+      <h2>PC unlock with this phone</h2>
+      <button id="pcUnlockSetupBtn">Set up phone unlock</button>
+      <p class="hint" id="pcUnlockStatus"></p>
+      <details>
+        <summary>How setup works</summary>
+        <p class="hint">Tap "Set up phone unlock" above (no prompt appears - it generates a key in the
+          background), then on the PC use the tray menu's "Set up phone unlock" to save your Windows
+          password (this shows the normal Windows credential dialog). Your fingerprint/face prompt
+          appears at the PC's actual lock screen.</p>
+      </details>
+    </section>
+
     <section class="card card-wide">
       <h2>Terminal</h2>
       <p class="hint">Run a command on the PC and see its output here.</p>
@@ -180,10 +167,62 @@
       <button id="terminalRunBtn">Run on PC</button>
       <pre id="terminalOutput" class="hidden"></pre>
     </section>
-    </div>
 
-    <div class="tab-page hidden" data-tab-page="trackpad">
-      <button type="button" class="tab-back-btn" data-tab-back="1">&larr; Home</button>
+    <section class="card">
+      <h2>PC screenshot</h2>
+      <button id="screenshotBtn">Take PC screenshot</button>
+      <div id="screenshotResult" class="hidden">
+        <img id="screenshotImage" alt="PC screenshot" />
+        <button id="saveScreenshotBtn" class="secondary">Save to Downloads</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Share this phone's screen</h2>
+      <p class="hint">Shows your phone's screen in a window on the PC. Android shows an ongoing notification the whole time this is on.</p>
+      <div class="row">
+        <button id="screenShareBtn">Share my screen</button>
+        <button id="screenShareStopBtn" class="secondary hidden">Stop sharing</button>
+      </div>
+      <p class="hint" id="screenShareStatus"></p>
+    </section>
+
+    <section class="card card-wide">
+      <h2>PC webcam</h2>
+      <div class="row">
+        <button id="webcamBtn">Watch</button>
+        <button id="webcamStopBtn" class="secondary hidden">Stop</button>
+      </div>
+      <div id="webcamResult" class="hidden">
+        <div class="media-view-wrap">
+          <img id="webcamImage" alt="PC webcam feed" />
+        </div>
+        <div class="media-view-controls">
+          <button id="webcamFullscreenBtn" class="secondary">Fullscreen</button>
+          <button id="webcamPopupBtn" class="secondary">Pop out</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card card-wide">
+      <h2>Watch PC's screen</h2>
+      <p class="hint">Mirrors the PC's display. Tap/drag on the image to move and click the PC's real mouse cursor there.</p>
+      <div class="row">
+        <button id="pcScreenBtn">Watch</button>
+        <button id="pcScreenStopBtn" class="secondary hidden">Stop</button>
+      </div>
+      <div id="pcScreenResult" class="hidden">
+        <div class="media-view-wrap">
+          <img id="pcScreenImage" alt="PC screen" />
+        </div>
+        <div class="media-view-controls">
+          <button id="pcScreenFullscreenBtn" class="secondary">Fullscreen</button>
+          <button id="pcScreenPopupBtn" class="secondary">Pop out</button>
+        </div>
+      </div>
+      <p class="hint" id="pcScreenStatus"></p>
+    </section>
+
     <section class="card card-wide">
       <h2>Trackpad</h2>
       <p class="hint">Works even without the PC screen open above - drag the pad to move the PC's cursor.</p>
@@ -194,10 +233,7 @@
       </div>
       <p class="hint remote-input-status" id="remoteInputStatus"></p>
     </section>
-    </div>
 
-    <div class="tab-page hidden" data-tab-page="keyboard">
-      <button type="button" class="tab-back-btn" data-tab-back="1">&larr; Home</button>
     <section class="card">
       <h2>Keyboard</h2>
       <label class="direct-type-toggle" for="directTypeToggle">
@@ -220,65 +256,7 @@
       </div>
       <p class="hint remote-input-status"></p>
     </section>
-    </div>
 
-    <div class="tab-page hidden" data-tab-page="screen">
-      <button type="button" class="tab-back-btn" data-tab-back="1">&larr; Home</button>
-    <section class="card">
-      <h2>PC screenshot</h2>
-      <button id="screenshotBtn">Take PC screenshot</button>
-      <div id="screenshotResult" class="hidden">
-        <img id="screenshotImage" alt="PC screenshot" />
-        <button id="saveScreenshotBtn" class="secondary">Save to Downloads</button>
-      </div>
-    </section>
-    <section class="card">
-      <h2>Share this phone's screen</h2>
-      <p class="hint">Shows your phone's screen in a window on the PC. Android shows an ongoing notification the whole time this is on.</p>
-      <div class="row">
-        <button id="screenShareBtn">Share my screen</button>
-        <button id="screenShareStopBtn" class="secondary hidden">Stop sharing</button>
-      </div>
-      <p class="hint" id="screenShareStatus"></p>
-    </section>
-    <section class="card card-wide">
-      <h2>PC webcam</h2>
-      <div class="row">
-        <button id="webcamBtn">Watch</button>
-        <button id="webcamStopBtn" class="secondary hidden">Stop</button>
-      </div>
-      <div id="webcamResult" class="hidden">
-        <div class="media-view-wrap">
-          <img id="webcamImage" alt="PC webcam feed" />
-        </div>
-        <div class="media-view-controls">
-          <button id="webcamFullscreenBtn" class="secondary">Fullscreen</button>
-          <button id="webcamPopupBtn" class="secondary">Pop out</button>
-        </div>
-      </div>
-    </section>
-    <section class="card card-wide">
-      <h2>Watch PC's screen</h2>
-      <p class="hint">Mirrors the PC's display. Tap/drag on the image to move and click the PC's real mouse cursor there.</p>
-      <div class="row">
-        <button id="pcScreenBtn">Watch</button>
-        <button id="pcScreenStopBtn" class="secondary hidden">Stop</button>
-      </div>
-      <div id="pcScreenResult" class="hidden">
-        <div class="media-view-wrap">
-          <img id="pcScreenImage" alt="PC screen" />
-        </div>
-        <div class="media-view-controls">
-          <button id="pcScreenFullscreenBtn" class="secondary">Fullscreen</button>
-          <button id="pcScreenPopupBtn" class="secondary">Pop out</button>
-        </div>
-      </div>
-      <p class="hint" id="pcScreenStatus"></p>
-    </section>
-    </div>
-
-    <div class="tab-page hidden" data-tab-page="audio">
-      <button type="button" class="tab-back-btn" data-tab-back="1">&larr; Home</button>
     <section class="card">
       <h2>Media controls</h2>
       <p class="hint">Controls whatever is currently playing on the PC (Spotify, a browser tab, VLC, etc.).</p>
@@ -289,6 +267,7 @@
       <p class="hint">Volume and playback controls (Play/Pause/Next/Prev, volume, mute) have moved to the Home tab, below the brightness slider.</p>
       <button id="enableNotificationsBtn" class="secondary hidden">Enable notifications</button>
     </section>
+
     <section class="card">
       <h2>PC microphone</h2>
       <div class="row">
@@ -305,15 +284,13 @@
       <button id="micDiagnoseBtn" class="secondary">Why no audio?</button>
       <p class="hint" id="micDiagnoseResult"></p>
     </section>
+
     <section class="card">
       <h2>Call-aware auto-mute</h2>
       <p class="hint">On automatically - the PC ducks/mutes its own audio when this phone has a call.</p>
       <p class="hint" id="callStateStatus"></p>
     </section>
-    </div>
 
-    <div class="tab-page hidden" data-tab-page="meetings">
-      <button type="button" class="tab-back-btn" data-tab-back="1">&larr; Home</button>
     <section class="card card-wide">
       <h2>Open meeting on PC</h2>
       <p class="hint">Paste a Zoom/Teams/Meet link and open it on the PC, same as clicking it there yourself.</p>
@@ -350,8 +327,6 @@
       <p class="hint" id="zoomScheduleStatus"></p>
       <div id="zoomSchedules"></div>
     </section>
-    </div>
-
 
   </div>
 

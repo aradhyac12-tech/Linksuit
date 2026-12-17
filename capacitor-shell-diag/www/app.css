@@ -165,48 +165,6 @@ p { margin: 0 0 10px; }
 .card-group > .card { margin: 0; }
 .card-group > .card-wide { grid-column: 1 / -1; }
 
-/* Home's launcher grid: one tile per feature area, below the sliders/power and settings cards. Each
-   tile just switches which .tab-page is visible - no real navigation/history, so there's nothing to
-   get lost in, and "Home" is always one tap away via the back button each page gets. */
-.tab-tiles {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 10px;
-  margin-bottom: 14px;
-}
-.tab-tile {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-card);
-  border-radius: var(--radius);
-  padding: 16px 10px;
-  font-size: 0.95rem;
-  font-weight: 600;
-  text-align: center;
-  cursor: pointer;
-}
-.tab-tile:active { opacity: 0.8; }
-
-/* A tab page holds that feature's cards stacked normally (not the Home grid) and spans full width
-   when the grid is still active around it. Cards inside keep whatever width/stacking they'd have had
-   on their own - .card-wide on them is a no-op here, which is fine, just unused. */
-.tab-page {
-  grid-column: 1 / -1;
-}
-.tab-page.hidden { display: none; }
-.tab-page > .card { margin-bottom: 14px; }
-
-.tab-back-btn {
-  background: none;
-  border: none;
-  color: var(--accent);
-  font-size: 1rem;
-  font-weight: 600;
-  padding: 4px 0 14px 0;
-  cursor: pointer;
-}
-
 label {
   display: block;
   margin-bottom: 10px;
