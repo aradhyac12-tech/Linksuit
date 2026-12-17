@@ -13,6 +13,28 @@ document.addEventListener("DOMContentLoaded", function () {
   var lastReceivedText = document.getElementById("lastReceivedText");
   var log = document.getElementById("log");
 
+  // ---- Home tile navigation ----
+  // Home (the sliders + power card, Clipboard sync, and PC unlock setup) always stays visible; the
+  // tiles below it each open one feature's cards full-screen-ish, with Trackpad and Keyboard as their
+  // own separate tiles rather than sharing one. There's no real history/routing here on purpose -
+  // every page is one tap from Home via its own back button, so there's nothing to get lost in.
+  var tabTiles = document.getElementById("tabTiles");
+  var tabPages = document.querySelectorAll(".tab-page");
+  function showTab(slug) {
+    tabTiles.style.display = slug ? "none" : "";
+    Array.prototype.forEach.call(tabPages, function (page) {
+      page.classList.toggle("hidden", page.getAttribute("data-tab-page") !== slug);
+    });
+  }
+  if (tabTiles) {
+    Array.prototype.forEach.call(tabTiles.querySelectorAll(".tab-tile"), function (btn) {
+      btn.addEventListener("click", function () { showTab(btn.getAttribute("data-tab-target")); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-tab-back]"), function (btn) {
+      btn.addEventListener("click", function () { showTab(null); });
+    });
+  }
+
   function logLine(text) {
     var p = document.createElement("div");
     p.className = "log-line";
