@@ -396,12 +396,14 @@ def main():
     # The "Watch PC's screen" card lives on the Screen tab (ui.js groups cards by title into tabs and
     # hides every other tab's cards with display:none/.off-tab), so switch to it first - otherwise
     # pcScreenImage.getBoundingClientRect() is all zeros and the click silently no-ops client-side,
-    # which looks identical to the input never reaching the PC. Matched by data-tab (set by ui.js on
-    # every nav button) rather than the button's label text, so a future label wording tweak alone
-    # doesn't silently break this script again.
+    # which looks identical to the input never reaching the PC. The bottom nav bar only has a "Home"
+    # button now - every other tab is reached via its launcher tile on the Home tab instead - so this
+    # clicks the Screen tile there. Matched by data-tab-target (set by ui.js on every launcher tile)
+    # rather than the tile's label text, so a future label wording tweak alone doesn't silently break
+    # this script again.
     tab_switch_resp = eval_js(
-        "(function(){var btns=document.querySelectorAll('nav button');"
-        "for (var i=0;i<btns.length;i++) if (btns[i].dataset.tab==='Screen') { btns[i].click(); return true; }"
+        "(function(){var btns=document.querySelectorAll('.tab-launcher-tile');"
+        "for (var i=0;i<btns.length;i++) if (btns[i].dataset.tabTarget==='Screen') { btns[i].click(); return true; }"
         "return false;})()"
     )
     print("Screen tab switch clicked:", tab_switch_resp, flush=True)

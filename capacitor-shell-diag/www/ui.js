@@ -19,13 +19,17 @@
     System: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 16 0"/><path d="M12 12 15.2 8"/><path d="M4 12h2M18 12h2M12 4v2"/></svg>',
     Logs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5.5h14M5 11h14M5 16.5h9"/></svg>'
   };
+  // Every card title needs an entry here, or it silently lands on Home by default (which is exactly
+  // what happened to "Search apps & services", "Call-aware auto-mute" and "PC unlock with this phone"
+  // - none of them were in this map, so Home quietly accumulated them alongside the sliders/settings
+  // it's actually meant to hold).
   var byTitle = {
     "Clipboard sync": "Transfer", "Files": "Transfer", "Browse PC files": "Transfer", "PC screenshot": "Transfer",
-    "PC webcam": "Screen", "PC microphone": "Screen", "Media controls": "Screen",
+    "PC webcam": "Screen", "PC microphone": "Screen", "Media controls": "Screen", "Call-aware auto-mute": "Screen",
     "Share this phone's screen": "Screen", "Watch PC's screen": "Screen", "Open meeting on PC": "Screen",
     "Trackpad": "Trackpad", "Keyboard": "Keyboard",
-    "PC system stats": "System", "PC apps": "System", "PC services": "System",
-    "Terminal": "System", "Connection diagnostic": "System"
+    "PC system stats": "System", "PC apps": "System", "PC services": "System", "Search apps & services": "System",
+    "Terminal": "System", "Connection diagnostic": "System", "PC unlock with this phone": "System"
   };
 
   var log = document.getElementById("log");
@@ -56,16 +60,16 @@
   document.body.insertBefore(offline, logCard);
   var connected = document.getElementById("connectedPanel");
 
-  // A launcher grid lives on the Home tab itself, below the sliders/power + settings cards, as another
-  // way to reach every other tab besides the bottom nav bar (which stays - it's what the CI pairing
-  // test drives, and it's still the faster way back once you're already on another tab). Three tiles
-  // per row, same destinations as the nav, same show()/draw() underneath.
+  // The launcher grid on Home is now the only way to reach the other tabs - the bottom bar was
+  // dropped down to a single "Home" button (below), so every other tab's button lives here instead:
+  // one grid, one set of destinations, three tiles per row.
   var launcher = document.createElement("div");
   launcher.className = "tab-launcher";
   tabs.filter(function (n) { return n !== "Home"; }).forEach(function (name) {
     var b = document.createElement("button");
     b.type = "button";
     b.className = "tab-launcher-tile";
+    b.dataset.tabTarget = name;
     b.innerHTML = '<span class="nav-icon">' + tabIcons[name] + '</span><span>' + name + '</span>';
     b.onclick = function () { show(name); draw(); };
     launcher.appendChild(b);
@@ -95,13 +99,16 @@
     if (name === "System" && window.taskManagerAutoLoad) window.taskManagerAutoLoad();
     if (name === "Screen" && window.zoomSchedulesAutoLoad) window.zoomSchedulesAutoLoad();
   }
-  tabs.forEach(function (name) {
+  // Just the one "Home" button now - every other destination moved onto the launcher grid above.
+  // This stays a real button (not hidden on Home) so there's always one visible, familiar way back
+  // to Home from wherever else you are, instead of needing to remember a gesture or scroll.
+  (function () {
     var b = document.createElement("button");
-    b.dataset.tab = name;
-    b.innerHTML = '<span class="nav-icon">' + tabIcons[name] + '</span><span class="nav-label">' + name + '</span>';
-    b.onclick = function () { show(name); draw(); };
+    b.dataset.tab = "Home";
+    b.innerHTML = '<span class="nav-icon">' + tabIcons.Home + '</span><span class="nav-label">Home</span>';
+    b.onclick = function () { show("Home"); draw(); };
     nav.appendChild(b);
-  });
+  })();
   document.body.appendChild(nav);
   new MutationObserver(function () { show(current); }).observe(connected, { attributes: true });
 
