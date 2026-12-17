@@ -1181,6 +1181,19 @@ class LinkSuitePlugin : Plugin() {
     //      without the phone's own biometric sensor saying yes first.
     private val pcUnlockKeyAlias = "linksuite_pcunlock_key"
 
+    // Lets the UI tell "setup never run" apart from "ready" before guiding someone to the PC's lock
+    // screen - checking the Keystore directly rather than trusting a JS-side flag, since the key can
+    // also disappear on its own (setInvalidatedByBiometricEnrollment above) without any UI action.
+    @PluginMethod
+    fun pcUnlockIsSetUp(call: PluginCall) {
+        val ret = JSObject()
+        ret.put("setUp", try {
+            val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            keyStore.containsAlias(pcUnlockKeyAlias)
+        } catch (e: Exception) { false })
+        call.resolve(ret)
+    }
+
     @PluginMethod
     fun pcUnlockSetup(call: PluginCall) {
         val client = liveClient()

@@ -1399,7 +1399,7 @@ document.addEventListener("DOMContentLoaded", function () {
   Array.prototype.forEach.call(document.querySelectorAll("[data-power]"), function (btn) {
     btn.addEventListener("click", function () {
       var action = btn.getAttribute("data-power");
-      if (action === "lock" && lockBtn.disabled) return; // already locked, nothing to send
+      if (action === "lock" && pcIsLocked) { showPcUnlockGuidance(); return; }
       if (POWER_TEXT[action].ask && !window.confirm(POWER_TEXT[action].ask)) return;
       powerStatus.textContent = "Sending...";
       LinkSuite.powerAction({ action: action }).then(function (res) {
@@ -1417,11 +1417,17 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
-  // ---- PC lock status (display only) ----
-  // There is no remote "unlock": the Windows lock screen runs on a secure desktop that blocks input
-  // from any ordinary app, by design, so LinkSuite only ever shows whether the PC is locked right now
-  // and lets you send "Lock" - it never offers a button that claims to unlock it.
+  // ---- PC lock status ----
+  // There is still no remote "tap to unlock from here": the Windows lock screen runs on a secure
+  // desktop that blocks input from any ordinary app, by design, and the actual unlock has to start
+  // from the "Unlock with LinkSuite" tile on the PC's own lock screen - that's what tells Windows a
+  // sign-in is actually being attempted. What this button *can* do once the PC is locked is the part
+  // that's genuinely useful from the phone: confirm phone-unlock is actually set up (so nobody
+  // discovers it isn't only once they're standing at a locked PC with no prompt coming) and say
+  // exactly what to do next, instead of just sitting there disabled.
   var lockBtn = document.getElementById("lockBtn");
+  var pcUnlockGuidance = document.getElementById("pcUnlockGuidance");
+  var pcIsLocked = false;
   // Same lock-state signal the Lock card already gets (lockStateChanged / requestLockState) - this
   // just also reflects it next to the Zoom scheduler, since a locked PC can't have its join/mute
   // buttons clicked automatically (Windows blocks UI automation on the lock screen) and someone
@@ -1429,8 +1435,10 @@ document.addEventListener("DOMContentLoaded", function () {
   // "couldn't find the expected controls" note after the fact.
   var zoomPcLockStatus = document.getElementById("zoomPcLockStatus");
   function setLockUi(locked) {
-    lockBtn.disabled = locked;
-    lockBtn.textContent = locked ? "PC is locked" : "Lock PC";
+    pcIsLocked = locked;
+    lockBtn.disabled = false;
+    lockBtn.textContent = locked ? "Unlock with LinkSuite" : "Lock PC";
+    if (!locked) pcUnlockGuidance.textContent = "";
     if (zoomPcLockStatus) {
       zoomPcLockStatus.textContent = locked
         ? "PC status: locked - a scheduled meeting can still open, but mic/camera can't be auto-muted until it's unlocked."
@@ -1441,6 +1449,17 @@ document.addEventListener("DOMContentLoaded", function () {
     LinkSuite.requestLockState().then(function (res) { setLockUi(!!res.locked); }).catch(function () { /* leave as-is */ });
   }
   LinkSuite.addListener("lockStateChanged", function (data) { setLockUi(!!data.locked); });
+
+  function showPcUnlockGuidance() {
+    pcUnlockGuidance.textContent = "Checking...";
+    LinkSuite.pcUnlockIsSetUp().then(function (res) {
+      pcUnlockGuidance.textContent = res.setUp
+        ? "Go to the PC and tap \"Unlock with LinkSuite\" on its lock screen - this phone will then ask you to confirm with your fingerprint/face."
+        : "Phone unlock isn't set up on this phone yet - see the \"PC unlock with this phone\" card below to set it up first.";
+    }).catch(function (err) {
+      pcUnlockGuidance.textContent = "Couldn't check: " + (err.message || err);
+    });
+  }
 
   // ---- Now playing (mirrored from the PC; the phone also gets a real Android media
   // notification for this via NowPlayingNotifier, this is just the in-app view) ----
