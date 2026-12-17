@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="1.0.0.0" name="LinkSuite.Service" />
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+    <security>
+      <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
+        <!-- requireAdministrator (not asInvoker, the .NET default with no manifest at all): the
+             Terminal feature spawns cmd.exe as a plain child process with no per-command elevation
+             (Process.Start(..., Verb="runas") would pop an interactive UAC "allow?" prompt on the PC
+             for every single command sent from the phone - useless for a remote terminal, since
+             nobody's sitting at the PC to click "Yes" each time). A child process always inherits its
+             parent's token, so the one way for every command this spawns to actually run elevated is
+             for LinkSuite.Service itself to already be elevated - which means one UAC prompt when the
+             app itself starts (at login, since it's meant to run continuously), not one per command.
+             This is a real, visible trade-off: a non-admin account can no longer run this at all
+             without an admin's credentials at that one UAC prompt, and silently auto-starting at login
+             now needs a Task Scheduler entry (Highest privileges, Run whether user is logged on or
+             not) rather than a plain Startup-folder/registry Run entry, since Windows will not let
+             those auto-elevate without prompting. Both are consistent with "the terminal should always
+             run as admin" being a real requirement here, not a one-off action like FirewallSetup.cs's
+             existing per-action Verb="runas" (a single setup step run once, not an ongoing background
+             capability) - that pattern doesn't fit something that has to work unattended every time. -->
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+</assembly>

@@ -3,6 +3,7 @@ package com.linksuite.app.transport
 import android.content.Context
 import kotlinx.coroutines.*
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.PrintWriter
@@ -242,7 +243,15 @@ class PeerClient(private val context: Context) {
         return@coroutineScope runSession(
             peer,
             BufferedReader(InputStreamReader(s.inputStream)),
-            PrintWriter(s.outputStream, true)
+            // PrintWriter's own internal buffer is only 8 KB, so a 1 MB file chunk line gets split into
+            // ~170 small writes into the SSLSocket's output stream, each one its own TLS record +
+            // syscall - real overhead multiplied by (file size / 8 KB), which is the main reason big
+            // file sends have been slow. Wrapping the raw socket stream in a much bigger
+            // BufferedOutputStream first means those ~170 small writes batch up here before actually
+            // reaching the socket, cutting the real write/TLS-record count by roughly 32x; the
+            // autoFlush=true below still pushes everything out before send() returns, so this changes
+            // how many pieces the data leaves in, not whether it's all sent.
+            PrintWriter(BufferedOutputStream(s.outputStream, 256 * 1024), true)
         ) {
             runCatching { s.close() }
             socket = null

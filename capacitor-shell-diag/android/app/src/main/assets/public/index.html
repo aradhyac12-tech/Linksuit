@@ -70,8 +70,7 @@
 
     <section class="card">
       <h2>Clipboard sync</h2>
-      <p class="hint">Push your phone's clipboard to the PC, or read what the PC last sent.</p>
-      <button id="pushClipboardBtn">Push clipboard to PC</button>
+      <p class="hint">Automatic - whatever you copy on this phone is sent to the PC, and whatever the PC sends arrives here, no button needed.</p>
       <div id="lastReceived" class="hidden">
         <p class="hint">Last received from PC:</p>
         <pre id="lastReceivedText"></pre>
@@ -287,11 +286,8 @@
 
     <section class="card">
       <h2>Call-aware auto-mute</h2>
-      <p class="hint">Reports this phone's call state (ringing/active/idle) to the PC so it can duck or mute its own audio automatically.</p>
-      <div class="row">
-        <button id="callStateBtn">Start reporting</button>
-        <button id="callStateStopBtn" class="secondary hidden">Stop</button>
-      </div>
+      <p class="hint">On automatically - the PC ducks/mutes its own audio when this phone has a call.</p>
+      <p class="hint" id="callStateStatus"></p>
     </section>
 
     <section class="card">

@@ -84,6 +84,7 @@ document.addEventListener("DOMContentLoaded", function () {
       loadVolume();
       loadNowPlaying();
       if (!fsPath && fsList.children.length === 0) fsNavigate("");
+      startCallStateReportingOnce();
     } else if (state === "revoked") {
       // Permanent - no grace period, no point waiting this one out.
       clearPendingDisconnectUi();
@@ -205,17 +206,10 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 
-  document.getElementById("pushClipboardBtn").addEventListener("click", function () {
-    LinkSuite.pushClipboard().then(function (res) {
-      if (res.status === "sent") {
-        logLine("Sent clipboard: " + res.text);
-      } else if (res.status === "empty") {
-        logLine("Clipboard is empty.");
-      }
-    }).catch(function (err) {
-      logLine("Push failed: " + (err.message || err));
-    });
-  });
+  // Sending is automatic now (native side: a live clipboard listener while the app is in the
+  // foreground, plus a one-time catch-up check on resume for the far more common "copied in another
+  // app, then switched here" flow a live listener can't see - see pushClipboardIfChanged() in
+  // LinkSuitePlugin.kt). No button, no pushClipboard() call needed here any more.
 
   LinkSuite.addListener("clipboardReceived", function (data) {
     lastReceived.classList.remove("hidden");
@@ -1039,28 +1033,25 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 
   // ---- Call-aware auto-mute ----
-  var callStateBtn = document.getElementById("callStateBtn");
-  var callStateStopBtn = document.getElementById("callStateStopBtn");
-  callStateBtn.addEventListener("click", function () {
+  // On by default, no button: starts itself the first time this phone is actually connected to the
+  // PC (not on app launch itself - startCallStateReporting() needs a live client - and only once per
+  // app run, so reconnecting later doesn't re-trigger the permission dialog). Still a one-time system
+  // permission prompt (READ_PHONE_STATE) the first time this ever runs on a given phone - Android
+  // doesn't allow granting a dangerous permission without asking at least once - but no card, no
+  // button, nothing to turn on by hand.
+  var callStateStatus = document.getElementById("callStateStatus");
+  var callStateStarted = false;
+  function startCallStateReportingOnce() {
+    if (callStateStarted) return;
+    callStateStarted = true;
     LinkSuite.startCallStateReporting().then(function (res) {
-      if (res.granted) {
-        logLine("Reporting call state to PC.");
-      } else {
-        logLine("Phone-state permission not granted; call-state reporting is off.");
-      }
-      callStateBtn.classList.add("hidden");
-      callStateStopBtn.classList.remove("hidden");
+      callStateStatus.textContent = res.granted
+        ? "Reporting this phone's call state to the PC."
+        : "Phone-call permission not granted, so this is off (nothing else is affected).";
     }).catch(function (err) {
-      logLine("Could not start call-state reporting: " + (err.message || err));
+      callStateStatus.textContent = "Couldn't start: " + (err.message || err);
     });
-  });
-  callStateStopBtn.addEventListener("click", function () {
-    LinkSuite.stopCallStateReporting().then(function () {
-      callStateBtn.classList.remove("hidden");
-      callStateStopBtn.classList.add("hidden");
-      logLine("Stopped call-state reporting.");
-    });
-  });
+  }
 
   // ---- Open meeting on PC ----
   var meetingStatus = document.getElementById("meetingStatus");

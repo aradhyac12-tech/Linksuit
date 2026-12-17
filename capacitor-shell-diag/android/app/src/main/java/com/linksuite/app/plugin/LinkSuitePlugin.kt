@@ -95,12 +95,34 @@ class LinkSuitePlugin : Plugin() {
     // immediately echo that exact text straight back to the PC as if the user had copied it - the
     // same "remember what I just set, skip once" guard UiHost.cs's _suppressText already uses PC-side.
     private var suppressNextClipboardPush: String? = null
+    // The one thing OnPrimaryClipChangedListener genuinely can't catch: the by-far most common real
+    // flow is "copy something in another app (a browser, Messages...), then switch to LinkSuite" -
+    // and Android only lets the *foreground* app read the clipboard at all, so the listener below
+    // isn't even registered yet when that copy happens; there's no "clipboard changed" event left to
+    // fire once LinkSuite comes back to the foreground; only the content itself. So on top of the
+    // listener (for a change that happens while already looking at LinkSuite), resume also does one
+    // immediate read-and-compare against the last text we're already aware of (sent to the PC, or
+    // received from it) and sends it if it's new - this is what actually makes "just copy something,
+    // no button" work for the flow people actually use.
+    private var lastKnownClipboardText: String? = null
 
     override fun handleOnResume() {
         super.handleOnResume()
         try { registerClipboardAutoSync() } catch (e: Exception) {
             android.util.Log.w("LinkSuiteClipboard", "Couldn't register auto-sync listener: ${e.message}", e)
         }
+        try { pushClipboardIfChanged() } catch (e: Exception) {
+            android.util.Log.w("LinkSuiteClipboard", "Resume clipboard check failed: ${e.message}", e)
+        }
+    }
+
+    private fun pushClipboardIfChanged() {
+        val text = readLocalClipboard() ?: return
+        if (text == lastKnownClipboardText) return
+        lastKnownClipboardText = text
+        if (text == suppressNextClipboardPush) { suppressNextClipboardPush = null; return }
+        val client = liveClient() ?: return
+        client.send("clipboard.push", JSONObject().put("text", text))
     }
 
     override fun handleOnPause() {
@@ -123,6 +145,7 @@ class LinkSuitePlugin : Plugin() {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 try {
                     val text = readLocalClipboard() ?: return@post
+                    lastKnownClipboardText = text
                     if (text == suppressNextClipboardPush) { suppressNextClipboardPush = null; return@post }
                     val client = liveClient() ?: return@post
                     client.send("clipboard.push", JSONObject().put("text", text))
@@ -485,6 +508,7 @@ class LinkSuitePlugin : Plugin() {
             if (envelope.getString("type") == "clipboard.push") {
                 val text = envelope.getJSONObject("payload").optString("text", "")
                 suppressNextClipboardPush = text
+                lastKnownClipboardText = text
                 setLocalClipboard(text)
                 val data = JSObject()
                 data.put("text", text)
@@ -1373,21 +1397,40 @@ class LinkSuitePlugin : Plugin() {
             com.linksuite.app.transfer.FileTransferService.reportFinish(context, transferId, name)
             return
         }
-        while (offset < bytes.size) {
-            val end = minOf(offset + chunkSize, bytes.size)
-            client.send(
-                "file.chunk",
-                JSONObject()
-                    .put("transferId", transferId)
-                    .put("data", android.util.Base64.encodeToString(bytes.copyOfRange(offset, end), android.util.Base64.NO_WRAP))
-                    .put("final", end >= bytes.size)
-            )
-            offset = end
-            notifyListeners("fileProgress", JSObject().apply {
-                put("direction", "send"); put("name", name)
-                put("bytes", offset.toLong()); put("total", bytes.size.toLong())
-            })
-            com.linksuite.app.transfer.FileTransferService.reportProgress(context, transferId, name, "send", offset.toLong(), bytes.size.toLong())
+        // A sustained send like this is exactly the pattern Android's Wi-Fi power-save mode punishes:
+        // PeerClient writes each chunk through a small (8 KB) buffered PrintWriter onto the TLS socket,
+        // so one 1 MB chunk is actually ~170 separate small writes - and if the radio dips into
+        // power-save between bursts, each burst after a gap can eat a real wake-up delay (commonly
+        // 100-300ms) before it actually leaves the phone. Over ~80 chunks for an 80 MB file, stalls
+        // like that - not raw bandwidth - are the most likely explanation for a transfer taking minutes
+        // instead of seconds. A WifiLock(WIFI_MODE_FULL_HIGH_PERF) held only for the duration of the
+        // send keeps the radio active throughout, same approach apps like file-sharing tools use for
+        // bulk transfers. Harmless if it turns out not to be the whole story - it costs a bit of extra
+        // phone battery only while a transfer is actually in flight, nothing else changes.
+        val wifiLock = (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager)
+            ?.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "LinkSuite:fileTransfer")
+        try {
+            wifiLock?.acquire()
+            while (offset < bytes.size) {
+                val end = minOf(offset + chunkSize, bytes.size)
+                client.send(
+                    "file.chunk",
+                    JSONObject()
+                        .put("transferId", transferId)
+                        .put("data", android.util.Base64.encodeToString(bytes.copyOfRange(offset, end), android.util.Base64.NO_WRAP))
+                        .put("final", end >= bytes.size)
+                )
+                offset = end
+                notifyListeners("fileProgress", JSObject().apply {
+                    put("direction", "send"); put("name", name)
+                    put("bytes", offset.toLong()); put("total", bytes.size.toLong())
+                })
+                com.linksuite.app.transfer.FileTransferService.reportProgress(context, transferId, name, "send", offset.toLong(), bytes.size.toLong())
+            }
+        } finally {
+            try { if (wifiLock?.isHeld == true) wifiLock.release() } catch (e: Exception) {
+                android.util.Log.w("LinkSuiteTransfer", "WifiLock release failed: ${e.message}", e)
+            }
         }
         com.linksuite.app.transfer.FileTransferService.reportFinish(context, transferId, name)
     }
