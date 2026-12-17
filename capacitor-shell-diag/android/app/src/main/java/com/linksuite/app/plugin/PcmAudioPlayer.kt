@@ -41,6 +41,15 @@ class PcmAudioPlayer(
     @Volatile private var focusGranted = false
     @Volatile private var framesFed = 0
     @Volatile private var bytesFed = 0L
+    // write() return value was previously discarded entirely, so framesFed/bytesFed only ever proved
+    // bytes reached this class - never that AudioTrack actually accepted them. write() can keep
+    // returning a negative error (most notably ERROR_DEAD_OBJECT, a known real-device failure where
+    // the underlying audio HAL/media server connection dies - e.g. after a Bluetooth device connects
+    // or disconnects, or the OS reclaims the audio resource under memory pressure) indefinitely with
+    // no exception and no change to play()/playState, which is exactly "bytes keep arriving, nothing
+    // is ever heard" with everything upstream of this looking perfectly healthy.
+    @Volatile private var lastWriteResult = 0
+    @Volatile private var consecutiveWriteErrors = 0
 
     /// Everything the "why is there no audio" diagnostic (LinkSuitePlugin.micDiagnose) needs to tell
     /// an actual cause apart from "unknown, try again": whether a track exists and is really in
@@ -71,6 +80,8 @@ class PcmAudioPlayer(
         result.put("usingEarpiece", earpiece)
         result.put("framesFed", framesFed)
         result.put("bytesFed", bytesFed)
+        result.put("lastWriteResult", lastWriteResult)
+        result.put("writeFailing", lastWriteResult < 0 && consecutiveWriteErrors >= 3)
         // The track can be genuinely PLAYSTATE_PLAYING and still be inaudible if Android has routed
         // its output to a device nobody can hear - most commonly a Bluetooth device the phone still
         // considers "connected" after it was actually turned off/walked away from. getRoutedDevice()
@@ -176,9 +187,29 @@ class PcmAudioPlayer(
 
     @Synchronized
     fun feed(pcm: ByteArray) {
-        audioTrack?.write(pcm, 0, pcm.size)
+        val result = audioTrack?.write(pcm, 0, pcm.size) ?: AudioTrack.ERROR_INVALID_OPERATION
+        lastWriteResult = result
         framesFed++
         bytesFed += pcm.size
+        if (result < 0) {
+            consecutiveWriteErrors++
+            // A handful of consecutive negative results (as opposed to one-off, which can happen
+            // harmlessly e.g. right at start/stop) means the track is stuck rejecting every write -
+            // most commonly ERROR_DEAD_OBJECT once the underlying audio HAL connection has died.
+            // There's no way to recover a dead AudioTrack in place; tearing it down and building a
+            // fresh one (same approach as setEarpiece() already uses) is the only fix, and doing it
+            // automatically here means a transient real-device audio-server hiccup doesn't just
+            // silently end playback for the rest of the session with no recourse but restarting the
+            // whole feature.
+            if (consecutiveWriteErrors == 3) {
+                android.util.Log.w("PcmAudioPlayer", "AudioTrack.write failing repeatedly (last result=$result) - recreating the track")
+                stop()
+                start()
+                consecutiveWriteErrors = 0
+            }
+        } else {
+            consecutiveWriteErrors = 0
+        }
     }
 
     @Synchronized

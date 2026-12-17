@@ -1928,6 +1928,7 @@ class LinkSuitePlugin : Plugin() {
         diag.optBoolean("doNotDisturbActive", false) -> "Do Not Disturb is on and may be silently muting this - check your phone's Do Not Disturb / Focus mode settings."
         !diag.optBoolean("hasAudioFocus", true) -> "Another app (a call, music, another media app) is holding this phone's audio focus, so the system is keeping this stream muted or ducked even though it's technically playing. Close or pause whatever else is playing audio, then run this again."
         diag.optBoolean("routedDeviceIsSuspect", false) -> "Audio is being routed to a Bluetooth device this phone still thinks is connected (or a virtual output) instead of the phone's own speaker/earpiece. Disconnect/forget that Bluetooth device, or turn it off, then try again."
+        diag.optBoolean("writeFailing", false) -> "Audio is arriving and the player reports it's playing, but the phone's audio system has been rejecting the actual sound data (error code ${diag.optInt("lastWriteResult")}) - this is a known real-device issue where the audio hardware connection dies, often right after a Bluetooth device connects/disconnects. Listening should recover automatically within a second; if it doesn't, stop and restart listening."
         else -> "Everything on this phone's side looks normal (audio arriving, track playing, volume above zero)."
     }
 

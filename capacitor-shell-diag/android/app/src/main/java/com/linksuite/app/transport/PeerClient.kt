@@ -124,6 +124,20 @@ class PeerClient(private val context: Context) {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
             val cb = object : android.net.ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: android.net.Network) { wake.trySend(Unit) }
+                // Switching networks (phone's Wi-Fi joins a different network, or hands off to mobile
+                // data) doesn't necessarily make the OS report the old LAN socket as broken right away -
+                // TCP has no built-in way to notice "the local interface is just gone" other than
+                // eventually timing out, and runOneConnection() only times out silence after 45 s
+                // (soTimeout). Until then runForever() is sitting inside reader.readLine() on a socket
+                // that can never produce another byte, which looks exactly like "stuck reconnecting"
+                // even though it's really just stuck *waiting to notice*. Proactively closing the live
+                // socket the moment the default network changes makes readLine() return immediately,
+                // so the loop restarts (and re-probes the PC on whatever network is now active) within
+                // a second or two instead of up to 45.
+                override fun onLost(network: android.net.Network) {
+                    runCatching { socket?.close() }
+                    wake.trySend(Unit)
+                }
             }
             cm.registerDefaultNetworkCallback(cb)
             netCallback = cb

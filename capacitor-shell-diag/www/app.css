@@ -334,6 +334,33 @@ nav button.active {
 @media (prefers-color-scheme: dark) {
   nav button.active { color: #c2c9ff; }
 }
+
+/* Home's own launcher grid - the same destinations as the bottom nav, reachable as boxes right on
+   Home below the sliders/power and settings cards, three per row. */
+.tab-launcher {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 4px 0 90px; /* bottom margin keeps the last row clear of the floating nav bar */
+}
+.tab-launcher.off-tab { display: none; }
+.tab-launcher-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  border-radius: var(--radius);
+  padding: 14px 4px 12px;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.tab-launcher-tile:active { opacity: 0.8; }
+.tab-launcher-tile .nav-icon { width: 24px; height: 24px; color: var(--accent); }
+.tab-launcher-tile .nav-icon svg { width: 100%; height: 100%; }
 .card h2 { margin-bottom: 8px; }
 #log { margin-top: 10px; max-height: 60vh; overflow-y: auto; }
 .log-line::before { content: attr(data-time) "  "; font-family: monospace; color: var(--text-muted); }

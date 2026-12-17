@@ -56,11 +56,32 @@
   document.body.insertBefore(offline, logCard);
   var connected = document.getElementById("connectedPanel");
 
+  // A launcher grid lives on the Home tab itself, below the sliders/power + settings cards, as another
+  // way to reach every other tab besides the bottom nav bar (which stays - it's what the CI pairing
+  // test drives, and it's still the faster way back once you're already on another tab). Three tiles
+  // per row, same destinations as the nav, same show()/draw() underneath.
+  var launcher = document.createElement("div");
+  launcher.className = "tab-launcher";
+  tabs.filter(function (n) { return n !== "Home"; }).forEach(function (name) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "tab-launcher-tile";
+    b.innerHTML = '<span class="nav-icon">' + tabIcons[name] + '</span><span>' + name + '</span>';
+    b.onclick = function () { show(name); draw(); };
+    launcher.appendChild(b);
+  });
+  (function () {
+    var homeCards = cards.filter(function (c) { return c.dataset.tab === "Home"; });
+    var lastHomeCard = homeCards[homeCards.length - 1];
+    if (lastHomeCard) lastHomeCard.parentNode.insertBefore(launcher, lastHomeCard.nextSibling);
+  })();
+
   var nav = document.createElement("nav");
   var current = "Home";
   function show(name) {
     current = name;
     cards.forEach(function (c) { c.classList.toggle("off-tab", c.dataset.tab !== name); });
+    launcher.classList.toggle("off-tab", name !== "Home");
     Array.prototype.forEach.call(nav.children, function (b) {
       b.classList.toggle("active", b.dataset.tab === name);
     });
@@ -257,5 +278,7 @@
 
     draw();
   };
-  show("Screen"); document.getElementById("connectedPanel").classList.remove("hidden");
+  // (Was defaulting to "Screen" on load - almost certainly left over from testing the Screen tab
+  // during the session that added it; Home is the actual intended landing tab.)
+  show("Home"); document.getElementById("connectedPanel").classList.remove("hidden");
 })();
