@@ -84,7 +84,14 @@ document.addEventListener("DOMContentLoaded", function () {
       loadVolume();
       loadNowPlaying();
       if (!fsPath && fsList.children.length === 0) fsNavigate("");
-      startCallStateReportingOnce();
+      // Delayed well past connect, not fired right here: this permission's system dialog steals
+      // window focus exactly like the notifications one does (see enableNotificationsBtn's comment
+      // below), and firing it right as "connected" happens raced with and broke the clipboard sync
+      // that also happens around connect (confirmed by CI - the dialog stealing focus made the
+      // clipboard read come back empty). 12s safely clears both the manual-push and auto-sync
+      // clipboard checks that happen in the seconds right after connecting, while still needing no
+      // button and no manual step from the user.
+      setTimeout(startCallStateReportingOnce, 12000);
     } else if (state === "revoked") {
       // Permanent - no grace period, no point waiting this one out.
       clearPendingDisconnectUi();
