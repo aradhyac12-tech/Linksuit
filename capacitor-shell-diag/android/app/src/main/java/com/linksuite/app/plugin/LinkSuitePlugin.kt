@@ -1863,6 +1863,8 @@ class LinkSuitePlugin : Plugin() {
         opusPlayer = null
     }
 
+    private val pendingMicPcDiagnose = java.util.concurrent.ConcurrentHashMap<String, PluginCall>()
+
     @PluginMethod
     fun micDiagnose(call: PluginCall) {
         val player = pcmPlayer
@@ -1880,21 +1882,85 @@ class LinkSuitePlugin : Plugin() {
             val k = keys.next()
             ret.put(k, diag.get(k))
         }
-        // Give a plain-language best guess alongside the raw numbers, since most people asking "why
-        // is there no sound" want a sentence, not a table to interpret themselves.
-        ret.put("diagnosis", when {
-            diag.getInt("framesFed") == 0 -> "No audio data has reached the player at all yet - this is a connection/streaming problem, not a volume problem. Wait a few seconds after starting the mic and run this again."
-            !diag.getBoolean("trackPlaying") -> "Audio is arriving, but the player never actually entered the playing state - this points at a device-specific AudioTrack failure. Please share this diagnosis so it can be investigated further."
-            diag.getInt("systemStreamVolume") == 0 -> "Audio is arriving and playing, but this phone's own ${if (diag.getBoolean("usingEarpiece")) "call" else "media"} volume is at zero - turn it up with the volume buttons while LinkSuite is in the foreground."
-            diag.optBoolean("doNotDisturbActive", false) -> "Do Not Disturb is on and may be silently muting this - check your phone's Do Not Disturb / Focus mode settings."
-            !diag.optBoolean("hasAudioFocus", true) -> "Another app (a call, music, another media app) is holding this phone's audio focus, so the system is keeping this stream muted or ducked even though it's technically playing. Close or pause whatever else is playing audio, then run this again."
-            diag.optBoolean("routedDeviceIsSuspect", false) -> "Audio is being routed to a Bluetooth device this phone still thinks is connected (or a virtual output) instead of the phone's own speaker/earpiece. Disconnect/forget that Bluetooth device, or turn it off, then try again."
-            else -> "Everything here looks normal (audio arriving, track playing, volume above zero) - if it's still silent, it may be a specific-device quirk; please share this diagnosis."
-        })
+
+        // The phone-side checks above can only see its own playback pipeline (frames arriving, the
+        // track actually playing, this phone's own volume) - they're structurally blind to the PC's
+        // half: a muted or zero-level Windows mic input, or the wrong/disconnected device selected,
+        // all produce a perfectly healthy-looking stream of silent audio with no error anywhere. That
+        // was the gap in the previous "everything looks normal" result. So before settling on a
+        // phone-only guess, ask the PC for its half of the picture and fold both into one diagnosis.
+        val client = liveClient()
+        if (client == null) {
+            ret.put("diagnosis", phoneOnlyMicDiagnosis(diag))
+            call.resolve(ret)
+            return
+        }
+        val id = UUID.randomUUID().toString()
+        pendingMicPcDiagnose[id] = call
+        client.send("audio.mic.diagnose", JSONObject(), id)
+        scope.launch {
+            kotlinx.coroutines.delay(4_000)
+            // Timed out waiting on the PC - still give the phone-side read rather than nothing.
+            pendingMicPcDiagnose.remove(id)?.let {
+                ret.put("diagnosis", phoneOnlyMicDiagnosis(diag) + " (Couldn't also check the PC's side just now - its microphone input level/mute state is unknown.)")
+                it.resolve(ret)
+            }
+        }
+    }
+
+    private fun phoneOnlyMicDiagnosis(diag: JSONObject): String = when {
+        diag.getInt("framesFed") == 0 -> "No audio data has reached the player at all yet - this is a connection/streaming problem, not a volume problem. Wait a few seconds after starting the mic and run this again."
+        !diag.getBoolean("trackPlaying") -> "Audio is arriving, but the player never actually entered the playing state - this points at a device-specific AudioTrack failure. Please share this diagnosis so it can be investigated further."
+        diag.getInt("systemStreamVolume") == 0 -> "Audio is arriving and playing, but this phone's own ${if (diag.getBoolean("usingEarpiece")) "call" else "media"} volume is at zero - turn it up with the volume buttons while LinkSuite is in the foreground."
+        diag.optBoolean("doNotDisturbActive", false) -> "Do Not Disturb is on and may be silently muting this - check your phone's Do Not Disturb / Focus mode settings."
+        !diag.optBoolean("hasAudioFocus", true) -> "Another app (a call, music, another media app) is holding this phone's audio focus, so the system is keeping this stream muted or ducked even though it's technically playing. Close or pause whatever else is playing audio, then run this again."
+        diag.optBoolean("routedDeviceIsSuspect", false) -> "Audio is being routed to a Bluetooth device this phone still thinks is connected (or a virtual output) instead of the phone's own speaker/earpiece. Disconnect/forget that Bluetooth device, or turn it off, then try again."
+        else -> "Everything on this phone's side looks normal (audio arriving, track playing, volume above zero)."
+    }
+
+    // Reply to audio.mic.diagnose - combines the PC's half (is it muted, at 0% volume, has it ever
+    // actually captured real sound) with the phone-side read already gathered in micDiagnose() above.
+    private fun handleMicPcDiagnose(envelope: JSONObject) {
+        val call = pendingMicPcDiagnose.remove(envelope.optString("id")) ?: return
+        val payload = envelope.getJSONObject("payload")
+        val ret = JSObject()
+        val player = pcmPlayer
+        val diag = player?.diagnose()
+        if (diag != null) {
+            val keys = diag.keys()
+            while (keys.hasNext()) { val k = keys.next(); ret.put(k, diag.get(k)) }
+        }
+        val running = payload.optBoolean("running", false)
+        ret.put("pcMicRunning", running)
+        if (running) {
+            val deviceName = payload.optString("deviceName", "")
+            val muted = payload.optBoolean("muted", false)
+            val volumePercent = payload.optInt("volumePercent", -1)
+            val everSawSound = payload.optBoolean("everSawNonSilentAudio", false)
+            ret.put("pcDeviceName", deviceName)
+            ret.put("pcMuted", muted)
+            ret.put("pcVolumePercent", volumePercent)
+            ret.put("pcEverSawNonSilentAudio", everSawSound)
+            ret.put("diagnosis", when {
+                diag != null && diag.getInt("framesFed") == 0 ->
+                    "No audio data has reached the phone's player at all yet - this is a connection/streaming problem, not a volume problem. Wait a few seconds after starting the mic and run this again."
+                muted -> "The PC's microphone (\"$deviceName\") is muted in Windows. Unmute it in Windows Sound settings (or the hardware mute switch/button, if the device has one) and try again."
+                volumePercent == 0 -> "The PC's microphone (\"$deviceName\") input level is set to 0% in Windows. Raise it in Settings > Sound > Input and try again."
+                !everSawSound -> "The PC is capturing from \"$deviceName\", but hasn't picked up any real sound since you started listening - everything downstream of it (streaming, playback) is working fine, so this points at the device itself: it may be unplugged, pointed away, or the wrong device may be selected as Windows' default microphone. Open Windows Sound settings, confirm \"$deviceName\" is actually the input you expect, and watch its level meter move while you talk."
+                diag != null -> phoneOnlyMicDiagnosis(diag)
+                else -> "The PC's microphone input looks fine (not muted, volume above zero, and it has captured real sound) - if it's still silent on this phone, it may be a phone-side playback quirk."
+            })
+        } else {
+            ret.put("diagnosis", "The PC doesn't currently have a microphone session running - start listening first, then run this again." + (diag?.let { " (" + phoneOnlyMicDiagnosis(it) + ")" } ?: ""))
+        }
         call.resolve(ret)
     }
 
     private fun handleAudioEnvelope(peer: PairedPeer, envelope: JSONObject) {
+        if (envelope.getString("type") == "audio.mic.diagnose.result") {
+            handleMicPcDiagnose(envelope)
+            return
+        }
         if (envelope.getString("type") == "audio.mic.error") {
             val error = JSObject()
             error.put("message", envelope.getJSONObject("payload").optString("message"))

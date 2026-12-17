@@ -17,6 +17,16 @@ internal sealed class MicSession : IDisposable
     private Stream? _stream;
     private int _disposed;
 
+    // "Audio arrives at the phone and plays fine, but there's still no sound" is exactly the gap the
+    // existing phone-side diagnostic (PcmAudioPlayer.diagnose()) can't see: it can only tell you frames
+    // are arriving and the track is playing, not whether what's actually *in* those frames is real
+    // sound or silence. A WASAPI capture that's muted, has its input level at 0%, or is listening to
+    // the wrong/disconnected device all produce a perfectly healthy-looking stream of all-zero PCM
+    // buffers - no exception, no error, frames flowing the whole time. This flag is the other half of
+    // the picture: true the moment any buffer actually contains a sample above the noise floor.
+    private volatile bool _everSawNonSilentAudio;
+    private long _framesSeen;
+
     public int SampleRate { get; }
 
     private MicSession(MMDevice device, WasapiCapture capture)
@@ -27,7 +37,13 @@ internal sealed class MicSession : IDisposable
         _capture.DataAvailable += (_, e) =>
         {
             if (e.BytesRecorded > 0)
-                _queue.Writer.TryWrite(PcmConvert.ToMono16(e.Buffer, e.BytesRecorded, _capture.WaveFormat));
+            {
+                var mono16 = PcmConvert.ToMono16(e.Buffer, e.BytesRecorded, _capture.WaveFormat);
+                Interlocked.Increment(ref _framesSeen);
+                if (!_everSawNonSilentAudio && HasAudibleSample(mono16))
+                    _everSawNonSilentAudio = true;
+                _queue.Writer.TryWrite(mono16);
+            }
         };
         _capture.RecordingStopped += (_, e) =>
         {
@@ -116,6 +132,49 @@ internal sealed class MicSession : IDisposable
         {
             return false; // can't tell; let WasapiCapture try rather than block on an inconclusive check
         }
+    }
+
+    // 16-bit mono PCM, little-endian (PcmConvert.ToMono16's output format). A threshold well above
+    // single-bit quantization/electrical noise (~1% of full scale) so a genuinely silent/muted
+    // capture - which still carries a little hiss on some hardware - doesn't register as "audible".
+    private const short SilenceThreshold = 350;
+    private static bool HasAudibleSample(byte[] mono16)
+    {
+        for (var i = 0; i + 1 < mono16.Length; i += 2)
+        {
+            var sample = (short)(mono16[i] | (mono16[i + 1] << 8));
+            if (Math.Abs((int)sample) > SilenceThreshold) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Everything the "why is there no sound" diagnostic needs from the PC side - the
+    /// counterpart to the phone's own PcmAudioPlayer.diagnose(), covering what that one structurally
+    /// can't see: whether the PC's input is muted/at zero volume, and whether it has captured any real
+    /// (non-silent) audio at all since this session started.</summary>
+    public System.Text.Json.Nodes.JsonObject Diagnose()
+    {
+        string deviceName = _device.FriendlyName;
+        bool muted = false;
+        int volumePercent = -1;
+        try
+        {
+            muted = _device.AudioEndpointVolume.Mute;
+            volumePercent = (int)Math.Round(_device.AudioEndpointVolume.MasterVolumeLevelScalar * 100);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Couldn't read microphone endpoint volume for diagnostics: {ex.Message}");
+        }
+        return new System.Text.Json.Nodes.JsonObject
+        {
+            ["running"] = true,
+            ["deviceName"] = deviceName,
+            ["muted"] = muted,
+            ["volumePercent"] = volumePercent,
+            ["everSawNonSilentAudio"] = _everSawNonSilentAudio,
+            ["framesSeen"] = _framesSeen
+        };
     }
 
     public void Dispose()

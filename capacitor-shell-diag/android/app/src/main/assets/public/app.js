@@ -887,8 +887,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // ---- Remote mouse (touchpad) & keyboard ----
   var touchpad = document.getElementById("touchpad");
-  var remoteInputStatus = document.getElementById("remoteInputStatus");
-  function reportInputError(err) { remoteInputStatus.textContent = "Couldn't send input: " + (err.message || err); }
+  // Trackpad and Keyboard are now separate cards, each with its own status line (.remote-input-status)
+  // since either one can produce an error - write to both so whichever card the user has eyes on
+  // shows it.
+  var remoteInputStatusEls = document.querySelectorAll(".remote-input-status");
+  function setRemoteInputStatus(text) {
+    Array.prototype.forEach.call(remoteInputStatusEls, function (el) { el.textContent = text; });
+  }
+  function reportInputError(err) { setRemoteInputStatus("Couldn't send input: " + (err.message || err)); }
 
   // Mild, short haptic buzz on an input action - best-effort, never blocks the actual input if the
   // device/browser doesn't support vibration or the permission isn't granted.
@@ -989,7 +995,7 @@ document.addEventListener("DOMContentLoaded", function () {
       LinkSuite.sendPcKeyInput({ key: btn.dataset.key, action: "tap" }).catch(reportInputError);
     });
   });
-  LinkSuite.addListener("pcInputError", function (data) { remoteInputStatus.textContent = "PC input error: " + data.message; });
+  LinkSuite.addListener("pcInputError", function (data) { setRemoteInputStatus("PC input error: " + data.message); });
 
   // ---- Microphone ----
   var micStatus = document.getElementById("micStatus");
@@ -1032,8 +1038,15 @@ document.addEventListener("DOMContentLoaded", function () {
     out.textContent = "Checking...";
     LinkSuite.micDiagnose().then(function (d) {
       if (d.note) { out.textContent = d.note; return; }
-      out.textContent = d.diagnosis + " (frames=" + d.framesFed + ", bytes=" + d.bytesFed +
-        ", playing=" + d.trackPlaying + ", volume=" + d.systemStreamVolume + "/" + d.systemStreamMaxVolume + ")";
+      var details = "frames=" + d.framesFed + ", bytes=" + d.bytesFed +
+        ", playing=" + d.trackPlaying + ", volume=" + d.systemStreamVolume + "/" + d.systemStreamMaxVolume;
+      // pcMicRunning is only present once the PC has actually replied to the diagnose request - adds
+      // the PC-side half (mute/volume/"ever heard real sound") that the phone alone can't see.
+      if (d.pcMicRunning) {
+        details += ", pcDevice=\"" + d.pcDeviceName + "\", pcMuted=" + d.pcMuted +
+          ", pcVolume=" + d.pcVolumePercent + "%, pcHeardSound=" + d.pcEverSawNonSilentAudio;
+      }
+      out.textContent = d.diagnosis + " (" + details + ")";
     }).catch(function (err) {
       out.textContent = "Couldn't check: " + (err.message || err);
     });

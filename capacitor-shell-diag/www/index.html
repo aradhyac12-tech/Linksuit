@@ -148,20 +148,15 @@
 
     <section class="card">
       <h2>PC unlock with this phone</h2>
-      <p class="hint"><strong>Not usable yet - here's exactly what works today and what doesn't.</strong></p>
-      <p class="hint">This button only registers this phone's fingerprint/face key and saves it to the
-        PC - that part works now. It does <strong>not</strong> yet put anything on your PC's actual
-        lock screen: that needs a separate native Windows component that hasn't been built (it has to
-        be compiled and installed on the PC itself with Visual Studio - it can't be shipped inside this
-        app). Until that's built, tapping this button or the PC's "Set up phone unlock" tray item saves
-        things correctly, but there is no "Unlock with LinkSuite" tile to tap at your lock screen yet.</p>
-      <p class="hint">Setup order: 1) tap "Set up phone unlock" below (no prompt appears - it's just
-        generating a key in the background). 2) On the PC, use the tray menu's "Set up phone unlock"
-        to save your Windows password (prompts the normal Windows credential dialog). Your fingerprint
-        prompt will only appear later, at the actual lock screen, once the PC-side component above
-        exists.</p>
       <button id="pcUnlockSetupBtn">Set up phone unlock</button>
       <p class="hint" id="pcUnlockStatus"></p>
+      <details>
+        <summary>How setup works</summary>
+        <p class="hint">Tap "Set up phone unlock" above (no prompt appears - it generates a key in the
+          background), then on the PC use the tray menu's "Set up phone unlock" to save your Windows
+          password (this shows the normal Windows credential dialog). Your fingerprint/face prompt
+          appears at the PC's actual lock screen.</p>
+      </details>
     </section>
 
     <section class="card">
@@ -228,13 +223,18 @@
     </section>
 
     <section class="card">
-      <h2>Remote mouse &amp; keyboard</h2>
+      <h2>Trackpad</h2>
       <p class="hint">Works even without the PC screen open above - drag the pad to move the PC's cursor.</p>
       <div class="touchpad" id="touchpad"></div>
       <div class="touchpad-clicks">
         <button id="padLeftClickBtn" class="secondary">Left click</button>
         <button id="padRightClickBtn" class="secondary">Right click</button>
       </div>
+      <p class="hint remote-input-status" id="remoteInputStatus"></p>
+    </section>
+
+    <section class="card">
+      <h2>Keyboard</h2>
       <label class="direct-type-toggle" for="directTypeToggle">
         <input id="directTypeToggle" type="checkbox" />
         Direct typing (sends each key as you type, like KDE Connect)
@@ -253,7 +253,7 @@
         <button class="secondary" data-key="ArrowDown">&#8595;</button>
         <button class="secondary" data-key="ArrowRight">&#8594;</button>
       </div>
-      <p class="hint" id="remoteInputStatus"></p>
+      <p class="hint remote-input-status"></p>
     </section>
 
     <section class="card">

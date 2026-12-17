@@ -122,6 +122,9 @@ internal sealed class CommandRouter
                 case "audio.mic.stop":
                     StopMic();
                     break;
+                case "audio.mic.diagnose":
+                    await OnMicDiagnose(conn, env.Id);
+                    break;
 
                 case "pcscreen.start":
                     await OnPcScreenStart(conn, env.Payload["inline"]?.GetValue<bool>() == true);
@@ -479,6 +482,23 @@ internal sealed class CommandRouter
             ["channels"] = 1,
             ["codec"] = "pcm16"
         });
+    }
+
+    // The phone-side "why is there no sound" diagnostic (PcmAudioPlayer.diagnose()) only sees its own
+    // playback pipeline - frames arriving, the AudioTrack actually playing, system volume - and that's
+    // structurally blind to the PC's half of the problem: a WASAPI capture that's muted, has its input
+    // level at 0%, or is listening to a disconnected/wrong device all produce a perfectly healthy
+    // stream of silent PCM with no error anywhere. This is the PC-side half of that same diagnostic.
+    private async Task OnMicDiagnose(PeerConnection conn, string? id)
+    {
+        MicSession? session;
+        lock (_micLock) { session = _mic; }
+        if (session == null)
+        {
+            await conn.TrySendAsync("audio.mic.diagnose.result", new JsonObject { ["running"] = false }, id);
+            return;
+        }
+        await conn.TrySendAsync("audio.mic.diagnose.result", session.Diagnose(), id);
     }
 
     private void StopMic(PeerConnection? onlyIfOwner = null)
