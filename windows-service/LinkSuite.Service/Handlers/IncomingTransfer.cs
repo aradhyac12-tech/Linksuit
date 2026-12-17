@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using LinkSuite.Service.Core;
 
 namespace LinkSuite.Service.Handlers;
@@ -6,6 +7,17 @@ namespace LinkSuite.Service.Handlers;
 internal sealed class IncomingTransfer
 {
     private readonly FileStream _stream;
+    // Each chunk used to be written to disk synchronously, inline in the same connection loop that
+    // reads the next chunk off the network - so a slow write (antivirus real-time scanning, a spun-down
+    // drive, a OneDrive/Dropbox folder, anything) stalled network reads for exactly as long as the disk
+    // took, chunk after chunk, adding straight onto the total transfer time. Queueing chunks here and
+    // writing them on a separate task lets the connection keep reading and decoding the *next* chunk
+    // while this one is still being written - the two no longer wait on each other. Bounded (not
+    // unbounded) so a disk that's persistently slower than the network applies backpressure (WriteAsync
+    // below blocks) instead of buffering an ever-growing backlog of chunks in memory.
+    private readonly Channel<byte[]> _writeQueue = Channel.CreateBounded<byte[]>(
+        new BoundedChannelOptions(32) { FullMode = BoundedChannelFullMode.Wait, SingleReader = true, SingleWriter = true });
+    private readonly Task _writerTask;
     public string Path { get; }
     public string Name { get; }
     public long Written { get; private set; }
@@ -15,6 +27,13 @@ internal sealed class IncomingTransfer
         Path = path;
         Name = System.IO.Path.GetFileName(path);
         _stream = stream;
+        _writerTask = RunWriterAsync();
+    }
+
+    private async Task RunWriterAsync()
+    {
+        await foreach (var data in _writeQueue.Reader.ReadAllAsync())
+            await _stream.WriteAsync(data);
     }
 
     public static IncomingTransfer Create(string requestedName)
@@ -41,7 +60,11 @@ internal sealed class IncomingTransfer
             if (File.Exists(candidate)) continue;
             try
             {
-                var fs = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                // FileOptions.Asynchronous so the background writer's WriteAsync (below) actually does
+                // async I/O instead of a synchronous write dressed up as a Task - without this flag,
+                // .NET falls back to running "async" FileStream writes on a thread-pool thread, which
+                // works but defeats part of the point of decoupling writes from the network read loop.
+                var fs = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 4096, FileOptions.Asynchronous);
                 return new IncomingTransfer(candidate, fs);
             }
             catch (IOException) when (File.Exists(candidate))
@@ -53,17 +76,29 @@ internal sealed class IncomingTransfer
         throw new IOException("Could not find a free file name.");
     }
 
-    public void Write(byte[] data)
+    /// <summary>Enqueues the chunk for the background writer and returns once it's accepted - not once
+    /// it's physically on disk (see the writer task above). Quota checks against Written (the caller
+    /// does this before calling) are unaffected: Written counts accepted bytes, exactly as it always
+    /// has, so a file can't be accepted past the size limit just because the disk is lagging.</summary>
+    public async Task WriteAsync(byte[] data)
     {
-        _stream.Write(data, 0, data.Length);
         Written += data.Length;
+        await _writeQueue.Writer.WriteAsync(data);
     }
 
-    public void Complete() => _stream.Dispose();
+    /// <summary>Waits for every queued chunk to actually reach disk before closing the file - so
+    /// "Received file" is only reported once it's true, not once the last chunk was merely accepted.</summary>
+    public async Task CompleteAsync()
+    {
+        _writeQueue.Writer.Complete();
+        await _writerTask;
+        _stream.Dispose();
+    }
 
     /// <summary>Connection dropped mid-transfer: remove the partial file.</summary>
     public void Abort()
     {
+        try { _writeQueue.Writer.TryComplete(); } catch { }
         try { _stream.Dispose(); } catch { }
         try { File.Delete(Path); } catch { }
     }

@@ -278,6 +278,63 @@ document.addEventListener("DOMContentLoaded", function () {
     return e.path || (fsPath ? (fsPath.replace(/[\\/]+$/, "") + "\\" + e.name) : e.name);
   }
 
+  // ---- Small flat-style SVG icons (currentColor, so they pick up the theme) instead of the old
+  // plain-text "[dir] "/"\u2605 " prefixes - a quick scan for folder vs. file vs. quick-access shortcut
+  // reads much faster as a shape than as text glued onto the name. ----
+  var FS_ICONS = {
+    folder: '<svg viewBox="0 0 20 20" width="18" height="18" fill="none"><path d="M2.5 5.5c0-.83.67-1.5 1.5-1.5h3.4c.37 0 .72.14 1 .38l1.2 1.12H16c.83 0 1.5.67 1.5 1.5v7c0 .83-.67 1.5-1.5 1.5H4c-.83 0-1.5-.67-1.5-1.5v-8.5z" fill="currentColor"/></svg>',
+    file: '<svg viewBox="0 0 20 20" width="18" height="18" fill="none"><path d="M5 2.5h6.5L15.5 6.5V17a.5.5 0 0 1-.5.5H5a.5.5 0 0 1-.5-.5v-14a.5.5 0 0 1 .5-.5z" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M11.5 2.5V6c0 .28.22.5.5.5h3.5" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>',
+    star: '<svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor"><path d="M10 2.6l2.27 4.6 5.08.74-3.68 3.58.87 5.06L10 14.1l-4.54 2.48.87-5.06-3.68-3.58 5.08-.74L10 2.6z"/></svg>'
+  };
+  function fsIcon(e) {
+    var span = document.createElement("span");
+    span.className = "fs-icon" + (e.isQuickAccess ? " fs-icon-accent" : "");
+    span.innerHTML = e.isQuickAccess ? FS_ICONS.star : (e.isDir ? FS_ICONS.folder : FS_ICONS.file);
+    return span;
+  }
+
+  function fsFormatSize(bytes) {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + " KB";
+    if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+    return (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+  }
+
+  function fsFormatDate(ms) {
+    if (!ms) return "";
+    var d = new Date(ms);
+    var sameYear = d.getFullYear() === new Date().getFullYear();
+    return d.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+  }
+
+  // Tappable breadcrumb ("This PC \u203A Users \u203A you \u203A Downloads") in place of one long,
+  // wrapping path string - each earlier segment jumps straight back there instead of tapping Up
+  // repeatedly.
+  function fsRenderBreadcrumb(path) {
+    fsCurrentPath.innerHTML = "";
+    var home = document.createElement("span");
+    home.className = "fs-crumb";
+    home.textContent = "This PC";
+    home.addEventListener("click", function () { fsNavigate(""); });
+    fsCurrentPath.appendChild(home);
+    if (!path) return;
+    var parts = path.split(/[\\/]+/).filter(Boolean);
+    var acc = "";
+    parts.forEach(function (part, i) {
+      var sep = document.createElement("span");
+      sep.className = "fs-crumb-sep";
+      sep.textContent = "\u203A";
+      fsCurrentPath.appendChild(sep);
+      acc = i === 0 ? part + "\\" : acc + part + "\\";
+      var target = acc;
+      var seg = document.createElement("span");
+      seg.className = "fs-crumb" + (i === parts.length - 1 ? " fs-crumb-current" : "");
+      seg.textContent = part;
+      if (i !== parts.length - 1) seg.addEventListener("click", function () { fsNavigate(target); });
+      fsCurrentPath.appendChild(seg);
+    });
+  }
+
   function fsCloseMenus() {
     Array.prototype.forEach.call(document.querySelectorAll(".fs-menu"), function (m) { m.remove(); });
   }
@@ -376,14 +433,27 @@ document.addEventListener("DOMContentLoaded", function () {
         row.appendChild(check);
       }
 
+      row.appendChild(fsIcon(e));
+
+      var textCol = document.createElement("span");
+      textCol.className = "fs-entry-text";
       var nameSpan = document.createElement("span");
       nameSpan.className = "fs-name";
-      nameSpan.textContent = (e.isQuickAccess ? "★ " : e.isDir ? "[dir] " : "") + e.name;
-      var sizeSpan = document.createElement("span");
-      sizeSpan.className = "fs-size";
-      sizeSpan.textContent = e.isDir ? "" : (e.size / 1024).toFixed(0) + " KB";
-      row.appendChild(nameSpan);
-      row.appendChild(sizeSpan);
+      nameSpan.textContent = e.name;
+      textCol.appendChild(nameSpan);
+      // Second, muted line: size + modified date for a file, just the modified date for a real
+      // folder, nothing for a drive/quick-access shortcut (mtime is 0 for those - see FileBrowser.cs).
+      var metaBits = [];
+      if (!e.isDir) metaBits.push(fsFormatSize(e.size));
+      var dateStr = fsFormatDate(e.mtime);
+      if (dateStr) metaBits.push(dateStr);
+      if (metaBits.length) {
+        var metaSpan = document.createElement("span");
+        metaSpan.className = "fs-meta";
+        metaSpan.textContent = metaBits.join(" \u00b7 ");
+        textCol.appendChild(metaSpan);
+      }
+      row.appendChild(textCol);
 
       fsBindLongPress(row, function () {
         if (!fsSelectMode) fsShowMenu(row, e, fullPath);
@@ -409,7 +479,7 @@ document.addEventListener("DOMContentLoaded", function () {
     LinkSuite.fsList({ path: path }).then(function (res) {
       if (!res.ok) { fsStatus.textContent = res.error || "Couldn't list that folder."; return; }
       fsPath = res.path;
-      fsCurrentPath.textContent = fsPath || "This PC";
+      fsRenderBreadcrumb(fsPath);
       fsStatus.textContent = "";
       fsSetSelectMode(false);
       fsRenderEntries(res.entries);

@@ -443,14 +443,33 @@ select {
 }
 .fs-entry:last-child { border-bottom: none; }
 .fs-entry input[type="checkbox"] { width: auto; margin: 0; flex-shrink: 0; }
-.fs-entry .fs-name {
+.fs-icon { flex-shrink: 0; display: flex; color: var(--text-muted); }
+.fs-icon-accent { color: var(--accent); }
+.fs-entry-text {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  cursor: pointer;
+}
+.fs-entry .fs-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
 }
-.fs-entry .fs-size { color: var(--text-muted); font-size: 0.78rem; white-space: nowrap; }
+.fs-entry .fs-meta { color: var(--text-muted); font-size: 0.76rem; white-space: nowrap; }
+.fs-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.82rem;
+  margin: 2px 0 10px;
+}
+.fs-crumb { color: var(--accent); cursor: pointer; }
+.fs-crumb-current { color: var(--text-muted); cursor: default; font-weight: 600; }
+.fs-crumb-sep { color: var(--text-muted); }
 .fs-menu {
   position: absolute;
   right: 0;

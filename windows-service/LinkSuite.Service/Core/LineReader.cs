@@ -6,7 +6,12 @@ namespace LinkSuite.Service.Core;
 internal sealed class LineReader
 {
     private readonly Stream _stream;
-    private readonly byte[] _buffer = new byte[16 * 1024];
+    // 256 KB, raised from 16 KB: a file.chunk line carries a full base64-encoded 1 MB chunk (~1.37 MB
+    // of text), so at 16 KB per read that one line took ~85 separate ReadAsync round trips just to
+    // accumulate - each one real per-call overhead (async state machine, SSL record processing, a
+    // socket syscall), the same class of cost the phone side's send buffer fix (PeerClient.kt) already
+    // addressed for writes. A bigger read buffer here cuts that to ~6 reads per chunk instead.
+    private readonly byte[] _buffer = new byte[256 * 1024];
     private int _pos;
     private int _len;
 

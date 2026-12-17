@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text.Json.Nodes;
 using LinkSuite.Service.Core;
 
@@ -60,7 +61,11 @@ internal static class FileBrowser
                 return new JsonObject { ["ok"] = false, ["error"] = "That folder doesn't exist (or isn't reachable anymore)." };
 
             var entries = new JsonArray();
-            foreach (var dir in SafeEnumerate(() => Directory.GetDirectories(path)))
+            // NTFS enumeration order isn't guaranteed alphabetical (it can reflect on-disk/MFT order),
+            // so without an explicit sort the phone's list would jump around between visits to the same
+            // folder - ordering here, once, is simpler and cheaper than making every client re-sort.
+            foreach (var dir in SafeEnumerate(() => Directory.GetDirectories(path))
+                         .OrderBy(d => Path.GetFileName(d), StringComparer.OrdinalIgnoreCase))
             {
                 var info = new DirectoryInfo(dir);
                 entries.Add(new JsonObject
@@ -71,7 +76,8 @@ internal static class FileBrowser
                     ["mtime"] = new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds()
                 });
             }
-            foreach (var file in SafeEnumerate(() => Directory.GetFiles(path)))
+            foreach (var file in SafeEnumerate(() => Directory.GetFiles(path))
+                         .OrderBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase))
             {
                 var info = new FileInfo(file);
                 entries.Add(new JsonObject

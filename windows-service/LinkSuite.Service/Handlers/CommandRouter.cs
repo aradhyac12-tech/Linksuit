@@ -39,7 +39,7 @@ internal sealed class CommandRouter
                     await OnFileOffer(conn, env);
                     break;
                 case "file.chunk":
-                    OnFileChunk(conn, env);
+                    await OnFileChunk(conn, env);
                     break;
 
                 case "stats.request":
@@ -543,7 +543,7 @@ internal sealed class CommandRouter
             if (size == 0)
             {
                 // Empty file: the phone sends no chunks, so finish it here.
-                transfer.Complete();
+                await transfer.CompleteAsync();
                 conn.Transfers.Remove(env.Id);
                 Services.Ui.Notify("File received", transfer.Name);
             }
@@ -555,7 +555,7 @@ internal sealed class CommandRouter
         }
     }
 
-    private static void OnFileChunk(PeerConnection conn, Envelope env)
+    private static async Task OnFileChunk(PeerConnection conn, Envelope env)
     {
         var id = env.Payload.GetString("transferId");
         if (id == null) return;
@@ -576,11 +576,11 @@ internal sealed class CommandRouter
         {
             var data = Convert.FromBase64String(env.Payload.GetString("data") ?? "");
             if (transfer.Written + data.Length > MaxFileBytes) throw new IOException("File too large");
-            transfer.Write(data);
+            await transfer.WriteAsync(data);
 
             if (env.Payload.GetBool("final") == true)
             {
-                transfer.Complete();
+                await transfer.CompleteAsync();
                 conn.Transfers.Remove(id);
                 Log.Info($"Received file '{transfer.Name}' ({transfer.Written} bytes)");
                 Services.Ui.Notify("File received", transfer.Name);
