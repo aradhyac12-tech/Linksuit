@@ -149,10 +149,21 @@ p { margin: 0 0 10px; }
 .card + .card { margin-top: 14px; }
 
 .card-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  /* A real grid of aligned boxes rather than one long vertical stack: on anything wide enough for two
+     or more 280px-ish boxes side by side (a tablet, this page in a desktop browser, a phone turned
+     landscape), cards now flow into neat same-width columns instead of each one claiming the full
+     width regardless of how little it needs. On an ordinary phone in portrait - most of the time this
+     app is actually used - 280px plus the gap is already wider than the screen, so the grid naturally
+     collapses to the same single column it already was; nothing changes there. Cards with real wide
+     content (a screen/webcam preview, the trackpad, a file list, terminal output) opt out with
+     .card-wide so they always span every column instead of being squeezed into one. */
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  align-items: start;
 }
+.card-group > .card { margin: 0; }
+.card-group > .card-wide { grid-column: 1 / -1; }
 
 label {
   display: block;
